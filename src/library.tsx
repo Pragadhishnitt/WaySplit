@@ -34,6 +34,13 @@ function useLive() {
   const d = (q?.data ?? null) as { mode?: string; asOf?: string } | null;
   return { mode: d?.mode ?? "none", asOf: d?.asOf ?? "", loading: !!q?.loading };
 }
+/** Where an option's cost comes from, read from the plan_trip result. */
+function useCostNotes(legId: string) {
+  const ds = useDataSources();
+  const q = Object.values(ds?.queries ?? {}).find((x) => x.toolName === "plan_trip");
+  const leg = ((q?.data as any)?.legs ?? []).find((l: any) => l.id === legId);
+  return Object.fromEntries(((leg?.options ?? []) as any[]).map((o) => [o.id, String(o.costNote ?? "")])) as Record<string, string>;
+}
 function Basis({ basis, delayMin }: { basis: string; delayMin?: number }) {
   const live = useLive();
   if (!basis) return null;
@@ -133,6 +140,25 @@ const TripMap = defineComponent({ name: "TripMap", description: "Map of all legs
     </section>;
   } });
 
+/* ---------- Day strip: each day's legs on a 05:00 to 24:00 clock ---------- */
+const STRIP0 = 300, STRIP1 = 1440;
+const toMin = (t: string) => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
+const pct = (m: number) => `${(Math.max(0, Math.min(1, (m - STRIP0) / (STRIP1 - STRIP0))) * 100).toFixed(2)}%`;
+function DayStrip({ legs, day, active, onPick }: { legs: calc.Row[]; day: number; active: string; onPick: (id: string) => void }) {
+  const blocks = legs.filter((l) => !l.gap && (l.departDay === day || l.arriveDay === day)).map((l) => {
+    const a = l.departDay === day ? toMin(l.departText) : 0, b = l.arriveDay === day ? toMin(l.arriveText) : 1440;
+    const late = l.lateBy > 0 && l.arriveDay === day ? Math.max(a, b - l.lateBy) : null;
+    return { l, a, b, late };
+  });
+  return <div className="ws-strip" aria-hidden>
+    {[6, 9, 12, 15, 18, 21].map((h) => <span key={h} className="ws-tick" style={{ left: pct(h * 60) }}><i>{h}</i></span>)}
+    {blocks.map(({ l, a, b, late }) => <button key={l.id} tabIndex={-1} className={`ws-blk ws-blk-${l.mode}${l.id === active ? " ws-blk-on" : ""}`}
+      style={{ left: pct(a), width: `calc(${pct(b)} - ${pct(a)})` }} onClick={() => onPick(l.id)}>
+      {late != null && <span className="ws-blk-late" style={{ left: `${((late - a) / Math.max(1, b - a)) * 100}%` }} />}
+      <span className="ws-blk-ico">{ICON[l.mode]}</span></button>)}
+  </div>;
+}
+
 /* ---------- LegChain ---------- */
 const LegChain = defineComponent({ name: "LegChain", description: "Legs grouped by day with knock-on warnings. Omit for one-leg trips",
   props: z.object({ legs: any, selected: reactive(z.string()), active: z.string() }),
@@ -147,6 +173,7 @@ const LegChain = defineComponent({ name: "LegChain", description: "Legs grouped 
       {days.map((d) => (
         <div key={d} className="ws-day">
           <div className="ws-day-label">Day {d}</div>
+          <DayStrip legs={list} day={d} active={props.active} onPick={(id) => f.setValue(id)} />
           <ol className="ws-chain">{list.filter((l) => l.day === d).map((l) => {
             const bad = l.gap || l.slipped || l.lateBy > 0 || l.visitShort;
             return <li key={l.id} className={`ws-chain-item${bad ? " ws-bad" : ""}`}>
@@ -173,6 +200,7 @@ const LegOptions = defineComponent({ name: "LegOptions", description: "Car, cab,
     const f = useStateField("picks", props.picks);
     const loading = useIsQueryLoading();
     const leg = rows(props.legs).find((l) => l.id === props.active);
+    const notes = useCostNotes(props.active);
     if (!leg) return loading ? <Skeleton lines={5} /> : null;
     return <section className="ws-card">
       <h2 className="ws-h2">Day {leg.day} · {leg.from} → {leg.to}</h2>
@@ -191,8 +219,10 @@ const LegOptions = defineComponent({ name: "LegOptions", description: "Car, cab,
           <span className="ws-opt-meta">
             <Basis basis={o.basis} delayMin={o.delayMin} />
             {o.approx && <span className="ws-badge ws-b-approx">approx.</span>}
-            <span className={o.perHead == null ? "ws-unknown" : "ws-cost"}>{o.perHead == null ? "fare unknown" : `${rupees(o.perHead)} / head${o.mode === "car" ? " fuel" : o.mode === "cab" ? " est." : ""}`}</span>
+            <span className={o.perHead == null ? "ws-unknown" : "ws-cost"}>{o.perHead == null ? "fare unknown"
+              : `${o.mode === "train" ? "from " : o.mode === "bus" || o.mode === "cab" ? "≈ " : ""}${rupees(o.perHead)} / head`}</span>
           </span>
+          {notes[o.id] && <span className="ws-muted ws-small">{o.perHead == null && (o.mode === "bus" || o.mode === "train") ? "No fare source for this route yet" : notes[o.id]}</span>}
           {o.boardAt && <span className="ws-muted ws-small">Board {o.boardAt} → {o.alightAt}</span>}
           {o.blocked && <span className="ws-why">✕ {o.why}</span>}
         </button>))}
@@ -209,10 +239,12 @@ const StopMatrix = defineComponent({ name: "StopMatrix", description: "Traveller
     const f = useStateField("halts", props.halts);
     const cur = (f.value ?? {}) as Record<string, string>;
     const list = ((props.rows as any[]) ?? []);
+    const ds = useDataSources();
+    const planLeg = ((Object.values(ds?.queries ?? {}).find((x) => x.toolName === "plan_trip")?.data as any)?.legs ?? []).find((l: any) => l.id === props.legId);
     const people: string[] = list[0]?.cells?.map((c: any) => c.name) ?? [];
     return <section className="ws-card">
       <h2 className="ws-h2">Who can eat where</h2>
-      {!list.length ? <p className="ws-muted ws-small">No food stops to show. Food stops apply to car and cab legs, within your max detour.</p> :
+      {!list.length ? <p className="ws-muted ws-small">{planLeg?.stopsNote ?? "No food stops to show. Food stops apply to car and cab legs, within your max detour."}</p> :
       <>
         <div className="ws-matrix-wrap"><table className="ws-matrix">
           <thead><tr><th scope="col">Stop · detour</th>{people.map((p) => <th key={p} scope="col">{p}</th>)}</tr></thead>
@@ -301,11 +333,40 @@ const ActionBar = defineComponent({ name: "ActionBar", description: "Sticky bott
   props: z.object({ buttons: z.array(TapButton.ref) }),
   component: ({ props, renderNode }) => <div className="ws-actionbar">{renderNode(props.buttons)}</div> });
 
-const Section = z.union([TripMap.ref, LegChain.ref, LegOptions.ref, StopMatrix.ref, TripSummary.ref, LeverPanel.ref, Notice.ref, ActionBar.ref]);
+/* ---------- Tour itinerary: the model writes the story, @Timeline supplies the facts ---------- */
+const DayCard = defineComponent({ name: "DayCard", description: "One tour day: place, a short title and 2-4 highlights in words. Never put times, prices or distances in the text",
+  props: z.object({ day: z.number(), place: z.string(), title: z.string(), highlights: z.array(z.string()), legs: any, emoji: z.string().optional() }),
+  component: ({ props }) => {
+    const list = rows(props.legs);
+    // The leg that brings the group to this day's place.
+    const leg = list.find((l) => l.day === props.day && l.to.toLowerCase() === props.place.toLowerCase())
+      ?? list.find((l) => l.day === props.day);
+    const bad = !!leg && (leg.gap || leg.slipped || leg.lateBy > 0 || leg.visitShort);
+    return <article className={`ws-daycard${bad ? " ws-daycard-bad" : ""}`}>
+      <div className="ws-daycard-head">
+        <span className="ws-daycard-num">Day {props.day}</span>
+        <span className="ws-daycard-emoji" aria-hidden>{props.emoji ?? "📍"}</span>
+      </div>
+      <h3>{props.place}</h3>
+      <p className="ws-daycard-title">{props.title}</p>
+      <ul>{(props.highlights ?? []).slice(0, 4).map((h) => <li key={h}>{h}</li>)}</ul>
+      {leg && <div className="ws-daycard-facts">
+        {leg.gap ? <span className="ws-flag ws-flag-bad">⚠ No way to get here</span>
+          : <span className="ws-chip">{ICON[leg.mode]} {leg.from} → arrive {leg.arriveText}{leg.arriveDay !== leg.day ? ` (day ${leg.arriveDay})` : ""}</span>}
+        <Flags l={leg} />
+      </div>}
+    </article>;
+  } });
+
+const Itinerary = defineComponent({ name: "Itinerary", description: "Tour plan: one DayCard per day, swipeable",
+  props: z.object({ days: z.array(DayCard.ref) }),
+  component: ({ props, renderNode }) => <section className="ws-itinerary" aria-label="Day by day"><div className="ws-itin-track">{renderNode(props.days)}</div></section> });
+
+const Section = z.union([Itinerary.ref, TripMap.ref, LegChain.ref, LegOptions.ref, StopMatrix.ref, TripSummary.ref, LeverPanel.ref, Notice.ref, ActionBar.ref]);
 const Cockpit = defineComponent({ name: "Cockpit", description: "The one screen. Sections render top to bottom",
   props: z.object({ title: z.string(), summary: z.string(), sections: z.array(Section) }),
   component: ({ props, renderNode }) => <main className="ws-cockpit"><header className="ws-head"><h1>{props.title}</h1><p>{props.summary}</p></header>{renderNode(props.sections)}</main> });
 
 export const library = createLibrary({ root: "Cockpit",
-  components: [Cockpit, TripMap, LegChain, LegOptions, StopMatrix, TripSummary, LeverPanel, Lever, Toggle, Notice, ActionBar, TapButton],
+  components: [Cockpit, Itinerary, DayCard, TripMap, LegChain, LegOptions, StopMatrix, TripSummary, LeverPanel, Lever, Toggle, Notice, ActionBar, TapButton],
   functions: fns });

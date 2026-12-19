@@ -10,7 +10,8 @@
     "generate": "openui generate src/library.tsx --spec --out src/generated/spec.json",
     "predev": "npm run generate",
     "prebuild": "npm run generate",
-    "roads": "tsx scripts/roads.ts"
+    "roads": "tsx scripts/roads.ts",
+    "record-live": "tsx --env-file=.env --env-file=.env.local scripts/record-live.ts"
   },
   "dependencies": {
     "@openuidev/lang-core": "^1.3.0",

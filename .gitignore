@@ -41,3 +41,5 @@ yarn-error.log*
 next-env.d.ts
 data/gtfs/
 .env.local
+data/.tomtom-usage.json
+data/cache/

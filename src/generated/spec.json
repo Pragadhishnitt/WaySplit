@@ -2,8 +2,16 @@
   "root": "Cockpit",
   "components": {
     "Cockpit": {
-      "signature": "Cockpit(title: string, summary: string, sections: (TripMap | LegChain | LegOptions | StopMatrix | TripSummary | LeverPanel | Notice | ActionBar)[])",
+      "signature": "Cockpit(title: string, summary: string, sections: (Itinerary | TripMap | LegChain | LegOptions | StopMatrix | TripSummary | LeverPanel | Notice | ActionBar)[])",
       "description": "The one screen. Sections render top to bottom"
+    },
+    "Itinerary": {
+      "signature": "Itinerary(days: DayCard[])",
+      "description": "Tour plan: one DayCard per day, swipeable"
+    },
+    "DayCard": {
+      "signature": "DayCard(day: number, place: string, title: string, highlights: string[], legs: any, emoji?: string)",
+      "description": "One tour day: place, a short title and 2-4 highlights in words. Never put times, prices or distances in the text"
     },
     "TripMap": {
       "signature": "TripMap(plan: any, legs: any, selected: $binding<string>, active: string)",
@@ -79,6 +87,12 @@
       "Cockpit": {
         "$ref": "#/$defs/Cockpit"
       },
+      "Itinerary": {
+        "$ref": "#/$defs/Itinerary"
+      },
+      "DayCard": {
+        "$ref": "#/$defs/DayCard"
+      },
       "TripMap": {
         "$ref": "#/$defs/TripMap"
       },
@@ -115,6 +129,8 @@
     },
     "required": [
       "Cockpit",
+      "Itinerary",
+      "DayCard",
       "TripMap",
       "LegChain",
       "LegOptions",
@@ -142,6 +158,9 @@
             "type": "array",
             "items": {
               "anyOf": [
+                {
+                  "$ref": "#/$defs/Itinerary"
+                },
                 {
                   "$ref": "#/$defs/TripMap"
                 },
@@ -177,6 +196,55 @@
         ],
         "additionalProperties": false,
         "description": "The one screen. Sections render top to bottom"
+      },
+      "Itinerary": {
+        "type": "object",
+        "properties": {
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/DayCard"
+            }
+          }
+        },
+        "required": [
+          "days"
+        ],
+        "additionalProperties": false,
+        "description": "Tour plan: one DayCard per day, swipeable"
+      },
+      "DayCard": {
+        "type": "object",
+        "properties": {
+          "day": {
+            "type": "number"
+          },
+          "place": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "highlights": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "legs": {},
+          "emoji": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "day",
+          "place",
+          "title",
+          "highlights",
+          "legs"
+        ],
+        "additionalProperties": false,
+        "description": "One tour day: place, a short title and 2-4 highlights in words. Never put times, prices or distances in the text"
       },
       "TripMap": {
         "type": "object",

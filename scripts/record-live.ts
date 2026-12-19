@@ -8,8 +8,8 @@ const pairs: [string, string][] = [["Chennai", "Mamallapuram"]];
 const out: Sample = { capturedAt: new Date().toISOString(), minuteOfDay: ((nowAbsFor(today) % 1440) + 1440) % 1440, pairs: {} };
 (async () => {
   for (const [from, to] of pairs) {
-    const trip = { startDate: today, ownCar: true, legs: [{ from, to, day: 1, earliest: "00:00" }] };
-    const o = await liveFor(trip, buildPlan(trip));
+    const trip = { startDate: today, ownCar: true, legs: [{ from, to, day: 1, earliest: new Date().toLocaleTimeString("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" }) }] };
+    const o = await liveFor(trip, await buildPlan(trip));
     const strip = <T,>(r: Record<string, T>) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k.split("/")[1], v]));
     out.pairs[`${from.toLowerCase()}>${to.toLowerCase()}`] = { road: strip(o.road), delays: strip(o.delays) };
     console.log(from, to, o.mode, o.asOf, JSON.stringify(o.road), Object.values(o.delays).flat().length, "delays");

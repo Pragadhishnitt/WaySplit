@@ -1,0 +1,287 @@
+"use client";
+import { useEffect, useMemo, useRef, useState } from "react";
+
+/** Tap-only trip builder. Produces an exact request; the model only composes the screen (and, for tours, picks the stops). */
+type Diet = "any" | "veg" | "strict-veg";
+type Group = "friends" | "colleagues" | "family";
+type Mode = "p2p" | "tour";
+type LegIn = { to: string; dayIdx: number; earliest: number; arriveBy: number | null };
+type Tour = { days: number; dayIdx: number; earliest: number; interests: string[]; pace: "relaxed" | "balanced" | "packed"; back: boolean };
+export type Draft = { mode: Mode; group: Group; people: Diet[]; ownCar: boolean; start: string; legs: LegIn[]; avoid: string[]; restrooms: boolean; tour: Tour };
+
+// Quick picks across South India. Any other place can be searched.
+const POPULAR = ["Chennai", "Bengaluru", "Hyderabad", "Kochi", "Mysuru", "Ooty", "Munnar", "Madurai", "Puducherry", "Mamallapuram",
+  "Coimbatore", "Kodaikanal", "Alappuzha", "Madikeri", "Hampi", "Tirupati", "Thanjavur", "Rameswaram", "Kanyakumari", "Vellore",
+  "Mangaluru", "Gokarna", "Visakhapatnam", "Vijayawada", "Thiruvananthapuram", "Wayanad"];
+const INTERESTS = [["temples", "🛕 Temples"], ["beaches", "🏖️ Beaches"], ["hills", "⛰️ Hills"], ["heritage", "🏰 Heritage"],
+  ["wildlife", "🐘 Wildlife"], ["backwaters", "🛶 Backwaters"], ["food", "🍛 Food"], ["waterfalls", "💧 Waterfalls"]] as const;
+const DIET: Record<Diet, { icon: string; label: string; next: Diet }> = {
+  any: { icon: "🍗", label: "Eats anything", next: "veg" },
+  veg: { icon: "🥗", label: "Vegetarian", next: "strict-veg" },
+  "strict-veg": { icon: "🌿", label: "Strict veg", next: "any" },
+};
+const GROUP: Record<Group, { one: string; many: string; icon: string }> = {
+  friends: { one: "Friend", many: "friends", icon: "🧑‍🤝‍🧑" },
+  colleagues: { one: "Colleague", many: "colleagues", icon: "💼" },
+  family: { one: "Family", many: "family", icon: "👨‍👩‍👧" },
+};
+const HUES = ["#0f766e", "#7c3aed", "#d97706", "#0b6bcb", "#be185d", "#4d7c0f", "#b45309", "#0e7490"];
+// Areas the route data can detect, offered when a leg touches the city they are in.
+const AVOIDABLE: Record<string, string> = { porur: "Chennai" };
+
+const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+const ampm = (m: number) => { const h = Math.floor(m / 60), mm = m % 60; return `${((h + 11) % 12) + 1}${mm ? `:${String(mm).padStart(2, "0")}` : ""} ${h < 12 ? "AM" : "PM"}`; };
+const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+
+function week() {
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  return Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(`${today}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + i);
+    return { iso: d.toISOString().slice(0, 10), dow: d.toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" }),
+      dom: d.getUTCDate(), label: i === 0 ? "Today" : i === 1 ? "Tmrw" : d.toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" }) };
+  });
+}
+const TOUR0: Tour = { days: 4, dayIdx: 0, earliest: 480, interests: [], pace: "balanced", back: false };
+
+export function presets(): { name: string; blurb: string; icon: string; draft: Draft }[] {
+  const days = week();
+  const sat = Math.max(0, days.findIndex((d) => d.dow === "Sat"));
+  const coast: LegIn[] = [{ to: "Chennai", dayIdx: sat, earliest: 480, arriveBy: null }, { to: "Mamallapuram", dayIdx: Math.min(6, sat + 1), earliest: 540, arriveBy: null },
+    { to: "Puducherry", dayIdx: Math.min(6, sat + 2), earliest: 540, arriveBy: 840 }];
+  const base = { avoid: [] as string[], restrooms: false, tour: { ...TOUR0, dayIdx: sat } };
+  return [
+    { name: "Coast weekend", icon: "🏖️", blurb: "4 friends · 1 strict veg · own car · 3 days",
+      draft: { ...base, mode: "p2p", group: "friends", people: ["strict-veg", "any", "any", "any"], ownCar: true, start: "Vellore", avoid: ["porur"], legs: coast } },
+    { name: "Kerala hills tour", icon: "🌴", blurb: "AI plans 4 days from Kochi · hills, backwaters",
+      draft: { ...base, mode: "tour", group: "family", people: ["veg", "any", "any", "any"], ownCar: true, start: "Kochi", legs: [],
+        tour: { ...TOUR0, dayIdx: sat, interests: ["hills", "backwaters"], pace: "relaxed", back: true } } },
+    { name: "Karnataka heritage", icon: "🏰", blurb: "AI plans 5 days from Bengaluru · no car",
+      draft: { ...base, mode: "tour", group: "friends", people: ["any", "strict-veg", "any"], ownCar: false, start: "Bengaluru", legs: [],
+        tour: { ...TOUR0, days: 5, dayIdx: sat, interests: ["heritage", "temples"], pace: "balanced", back: false } } },
+    { name: "Same coast, no car", icon: "🚌", blurb: "Buses, trains and cabs only",
+      draft: { ...base, mode: "p2p", group: "friends", people: ["strict-veg", "any", "any", "any"], ownCar: false, start: "Vellore", avoid: ["porur"], legs: coast } },
+    { name: "Office run", icon: "💼", blurb: "3 colleagues · today · in by 11 AM",
+      draft: { ...base, mode: "p2p", group: "colleagues", people: ["any", "any", "any"], ownCar: true, start: "Vellore",
+        legs: [{ to: "Chennai", dayIdx: 0, earliest: 420, arriveBy: 660 }] } },
+  ];
+}
+
+const routeOf = (d: Draft) => [d.start, ...d.legs.map((l) => l.to)];
+const avoidFor = (d: Draft) => d.mode === "tour" ? [] : d.avoid.filter((a) => routeOf(d).includes(AVOIDABLE[a]));
+
+/** The exact request the model receives. */
+export function toRequest(d: Draft) {
+  const days = week();
+  const g = GROUP[d.group];
+  const people = d.people.map((diet, i) => ({ name: `${g.one} ${i + 1}`, diet }));
+  const needs = d.restrooms ? ["restrooms"] : [];
+  if (d.mode === "tour") {
+    const t = d.tour;
+    const req = { mode: "tour", group: d.group, people, ownCar: d.ownCar, start: d.start, startDate: days[t.dayIdx].iso, days: t.days,
+      dailyStart: hhmm(t.earliest), interests: t.interests, pace: t.pace, finishAtStart: t.back, needs };
+    return `Tap-built tour request. Plan the stops; copy people, dates and times exactly. ${JSON.stringify(req)}`;
+  }
+  const first = d.legs[0]?.dayIdx ?? 0;
+  let from = d.start;
+  const legs = d.legs.map((l) => {
+    const leg = { from, to: l.to, day: l.dayIdx - first + 1, earliest: hhmm(l.earliest), ...(l.arriveBy != null ? { arriveBy: hhmm(l.arriveBy) } : {}) };
+    from = l.to;
+    return leg;
+  });
+  const req = { mode: "point-to-point", group: d.group, people, trip: { startDate: days[first].iso, ownCar: d.ownCar, avoid: avoidFor(d), legs }, needs };
+  return `Tap-built trip request. Copy people and trip exactly as given; do not change places, dates, times, names or diets. ${JSON.stringify(req)}`;
+}
+
+function summary(d: Draft) {
+  const n = d.people.length, strict = d.people.filter((p) => p === "strict-veg").length, veg = d.people.filter((p) => p === "veg").length;
+  const span = d.mode === "tour" ? d.tour.days : d.legs.length ? d.legs[d.legs.length - 1].dayIdx - d.legs[0].dayIdx + 1 : 0;
+  const av = avoidFor(d);
+  return [`${n} ${n === 1 ? GROUP[d.group].one.toLowerCase() : GROUP[d.group].many}`, strict ? `${strict} strict veg` : "", veg ? `${veg} veg` : "",
+    d.ownCar ? "own car" : "no car", `${span} ${span === 1 ? "day" : "days"}`, d.mode === "tour" ? `AI-planned from ${d.start}` : "",
+    av.length ? `dodge ${av.map(cap).join(", ")}` : "", d.restrooms ? "restrooms" : ""].filter(Boolean).join(" · ");
+}
+
+function Stepper({ value, onChange, min, max, step, fmt, label }: { value: number; onChange: (v: number) => void; min: number; max: number; step: number; fmt: (v: number) => string; label: string }) {
+  return <span className="tb-stepper" role="group" aria-label={label}>
+    <button aria-label={`${label} less`} disabled={value <= min} onClick={() => onChange(Math.max(min, value - step))}>−</button>
+    <b>{fmt(value)}</b>
+    <button aria-label={`${label} more`} disabled={value >= max} onClick={() => onChange(Math.min(max, value + step))}>+</button>
+  </span>;
+}
+
+/** Any town in India: quick picks, or search the map. */
+function PlacePicker({ value, onPick, exclude, label, placeholder = "Pick a place" }: { value: string; onPick: (p: string) => void; exclude?: string; label: string; placeholder?: string }) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const [hits, setHits] = useState<{ name: string; display: string }[]>([]);
+  const [busy, setBusy] = useState(false);
+  const t = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    clearTimeout(t.current);
+    if (q.trim().length < 3) return;
+    t.current = setTimeout(async () => {
+      setBusy(true);
+      const r = await fetch(`/api/places?q=${encodeURIComponent(q.trim())}`).then((x) => x.json()).catch(() => []);
+      setHits(Array.isArray(r) ? r : []); setBusy(false);
+    }, 450);
+  }, [q]);
+  const pick = (p: string) => { onPick(p); setOpen(false); setQ(""); setHits([]); };
+  const searching = q.trim().length >= 3;
+  return <div className="tb-picker">
+    <button className={`tb-place-btn${value ? "" : " tb-place-empty"}`} aria-expanded={open} aria-label={`${label}: ${value || "not set"}. Change`} onClick={() => setOpen(!open)}>
+      <span>{value || placeholder}</span><span aria-hidden>{open ? "▴" : "▾"}</span>
+    </button>
+    {open && <div className="tb-sheet">
+      <input className="tb-search" autoFocus placeholder="Search any town in India" value={q} onChange={(e) => setQ(e.target.value)} aria-label={`Search ${label}`} />
+      {searching
+        ? <div className="tb-results">{busy && !hits.length ? <span className="tb-hint">Searching the map…</span> : null}
+            {!busy && !hits.length ? <span className="tb-hint">No towns found</span> : null}
+            {hits.map((h) => <button key={h.display} onClick={() => pick(h.name)}><b>{h.name}</b><small>{h.display.split(",").slice(1, 3).join(",")}</small></button>)}</div>
+        : <div className="tb-places">{POPULAR.filter((p) => p !== exclude).map((p) => <button key={p} aria-pressed={value === p} onClick={() => pick(p)}>{p}</button>)}</div>}
+    </div>}
+  </div>;
+}
+
+export default function TripBuilder({ busy, onBuild }: { busy: boolean; onBuild: (intent: string) => void }) {
+  const days = useMemo(week, []);
+  const all = useMemo(presets, []);
+  const [d, setD] = useState<Draft>(all[0].draft);
+  const [preset, setPreset] = useState(0);
+  const set = (p: Partial<Draft>) => { setD((x) => ({ ...x, ...p })); setPreset(-1); };
+  const setTour = (p: Partial<Tour>) => set({ tour: { ...d.tour, ...p } });
+  const setLeg = (i: number, p: Partial<LegIn>) => set({ legs: d.legs.map((l, j) => {
+    if (j === i) return { ...l, ...p };
+    if (j > i && p.dayIdx != null) return { ...l, dayIdx: Math.max(l.dayIdx, p.dayIdx) }; // later legs never on an earlier day
+    return l;
+  }) });
+  const route = routeOf(d);
+  const g = GROUP[d.group];
+  const avoidable = d.mode === "p2p" ? Object.keys(AVOIDABLE).filter((a) => route.includes(AVOIDABLE[a])) : [];
+  const ready = d.mode === "tour" ? !!d.start : d.legs.length > 0 && d.legs.every((l) => l.to);
+
+  return <div className="tb">
+    <header className="tb-hero">
+      <div className="ws-brand"><span className="ws-logo" aria-hidden>⑂</span> WaySplit</div>
+      <h1 className="ws-hero">Change one leg.<br />See the whole trip move.</h1>
+      <p>Anywhere in South India. Tap your trip together, or let AI plan a tour. One model call builds your screen; every tap after that is computed on your phone, on real bus and train timetables.</p>
+    </header>
+
+    <section aria-label="Templates">
+      <div className="tb-label">Start from</div>
+      <div className="tb-presets">{all.map((p, i) => (
+        <button key={p.name} className="tb-preset" aria-pressed={preset === i} onClick={() => { setD(p.draft); setPreset(i); }}>
+          <span className="tb-preset-icon" aria-hidden>{p.icon}</span><b>{p.name}</b><span>{p.blurb}</span>
+        </button>))}
+      </div>
+    </section>
+
+    <div className="tb-modes" role="tablist" aria-label="Planning mode">
+      <button role="tab" aria-selected={d.mode === "p2p"} onClick={() => set({ mode: "p2p", legs: d.legs.length ? d.legs : [{ to: "", dayIdx: d.tour.dayIdx, earliest: 480, arriveBy: null }] })}>
+        <span aria-hidden>📍</span><b>Point to point</b><small>You pick every stop</small></button>
+      <button role="tab" aria-selected={d.mode === "tour"} onClick={() => set({ mode: "tour" })}>
+        <span aria-hidden>✨</span><b>Plan a tour</b><small>AI picks stops & sights</small></button>
+    </div>
+
+    <section className="tb-card" aria-label="Who is going">
+      <div className="tb-card-head"><span className="tb-label">Crew</span>
+        <span className="tb-seg">{(Object.keys(GROUP) as Group[]).map((k) => (
+          <button key={k} aria-pressed={d.group === k} onClick={() => set({ group: k })}>{GROUP[k].icon} {GROUP[k].many}</button>))}</span>
+      </div>
+      <div className="tb-crew">
+        {d.people.map((p, i) => (
+          <button key={i} className={`tb-avatar tb-diet-${p}`} style={{ ["--hue" as string]: HUES[i % HUES.length] }}
+            aria-label={`${g.one} ${i + 1}: ${DIET[p].label}. Tap to change`} onClick={() => set({ people: d.people.map((x, j) => (j === i ? DIET[x].next : x)) })}>
+            <span className="tb-face">{i + 1}</span><span className="tb-diet-dot" aria-hidden>{DIET[p].icon}</span>
+          </button>))}
+        <span className="tb-crew-ctl">
+          <button aria-label="Remove a person" disabled={d.people.length <= 1} onClick={() => set({ people: d.people.slice(0, -1) })}>−</button>
+          <button aria-label="Add a person" disabled={d.people.length >= 8} onClick={() => set({ people: [...d.people, "any"] })}>+</button>
+        </span>
+      </div>
+      <div className="tb-legend">{(Object.keys(DIET) as Diet[]).map((k) => <span key={k}>{DIET[k].icon} {DIET[k].label} <b>{d.people.filter((p) => p === k).length}</b></span>)}</div>
+      <p className="tb-hint">Tap a face to change their diet.</p>
+    </section>
+
+    <section className="tb-card" aria-label="Wheels">
+      <div className="tb-label">Wheels</div>
+      <div className="tb-wheels">
+        <button aria-pressed={d.ownCar} onClick={() => set({ ownCar: true })}><span aria-hidden>🚗</span><b>We have a car</b><small>Car, cab, bus and train</small></button>
+        <button aria-pressed={!d.ownCar} onClick={() => set({ ownCar: false })}><span aria-hidden>🚌</span><b>No car</b><small>Cab, bus and train</small></button>
+      </div>
+    </section>
+
+    {d.mode === "tour" ? <section className="tb-card" aria-label="Tour">
+      <div className="tb-label">Your tour</div>
+      <div className="tb-times"><span>Start from</span><PlacePicker label="Tour start" value={d.start} onPick={(p) => set({ start: p })} /></div>
+      <div className="tb-days" role="group" aria-label="Tour start day">{days.map((day, k) => (
+        <button key={day.iso} aria-pressed={d.tour.dayIdx === k} onClick={() => setTour({ dayIdx: k })}><small>{day.label}</small><b>{day.dom}</b></button>))}</div>
+      <div className="tb-times"><span>How many days</span>
+        <Stepper label="Tour days" value={d.tour.days} min={2} max={6} step={1} fmt={(v) => `${v} days`} onChange={(v) => setTour({ days: v })} /></div>
+      <div className="tb-times"><span>Leave each day</span>
+        <Stepper label="Daily start" value={d.tour.earliest} min={300} max={720} step={30} fmt={ampm} onChange={(v) => setTour({ earliest: v })} /></div>
+      <div className="tb-tour-strip" aria-hidden>{Array.from({ length: d.tour.days }, (_, i) => (
+        <span key={i} className="tb-tour-day"><i>Day {i + 1}</i>{i === 0 ? d.start : i === d.tour.days - 1 && d.tour.back ? d.start : "✨"}</span>))}</div>
+      <div className="tb-label">Into</div>
+      <div className="tb-places tb-interests">{INTERESTS.map(([k, label]) => (
+        <button key={k} aria-pressed={d.tour.interests.includes(k)}
+          onClick={() => setTour({ interests: d.tour.interests.includes(k) ? d.tour.interests.filter((x) => x !== k) : [...d.tour.interests, k] })}>{label}</button>))}</div>
+      <div className="tb-times"><span>Pace</span>
+        <span className="tb-seg">{(["relaxed", "balanced", "packed"] as const).map((p) => <button key={p} aria-pressed={d.tour.pace === p} onClick={() => setTour({ pace: p })}>{cap(p)}</button>)}</span></div>
+      <button className="ws-toggle" role="switch" aria-checked={d.tour.back} onClick={() => setTour({ back: !d.tour.back })}>
+        <span>🏠 Finish back at {d.start}</span><span className="ws-pill" aria-hidden><span /></span></button>
+    </section>
+    : <section className="tb-card" aria-label="Route">
+      <div className="tb-card-head"><span className="tb-label">Route</span><span className="tb-hint">Any town in India</span></div>
+      <ol className="tb-route">
+        <li className="tb-stop tb-stop-start">
+          <span className="tb-node" aria-hidden>●</span>
+          <div className="tb-stop-body"><PlacePicker label="Start" value={d.start} onPick={(p) => set({ start: p })} /></div>
+        </li>
+        {d.legs.map((l, i) => (
+          <li key={i} className="tb-stop">
+            <span className="tb-road" aria-hidden><span>{d.ownCar ? "🚗" : "🚌"}</span></span>
+            <div className="tb-leg">
+              <div className="tb-days" role="group" aria-label={`Leg ${i + 1} day`}>{days.map((day, k) => (
+                <button key={day.iso} disabled={i > 0 && k < d.legs[i - 1].dayIdx} aria-pressed={l.dayIdx === k} onClick={() => setLeg(i, { dayIdx: k })}>
+                  <small>{day.label}</small><b>{day.dom}</b></button>))}</div>
+              <div className="tb-times"><span>Leave from</span>
+                <Stepper label={`Leg ${i + 1} leave`} value={l.earliest} min={240} max={1320} step={30} fmt={ampm} onChange={(v) => setLeg(i, { earliest: v })} /></div>
+              <div className="tb-times">
+                <button className="tb-check" role="switch" aria-checked={l.arriveBy != null}
+                  onClick={() => setLeg(i, { arriveBy: l.arriveBy == null ? Math.min(1380, l.earliest + 240) : null })}>
+                  <span className="ws-pill" aria-hidden><span /></span> Arrive by
+                </button>
+                {l.arriveBy != null && <Stepper label={`Leg ${i + 1} arrive by`} value={l.arriveBy} min={300} max={1410} step={30} fmt={ampm} onChange={(v) => setLeg(i, { arriveBy: v })} />}
+              </div>
+            </div>
+            <span className="tb-node tb-node-stop" aria-hidden>●</span>
+            <div className="tb-stop-body">
+              <PlacePicker label={`Stop ${i + 1}`} value={l.to} exclude={route[i]} onPick={(p) => setLeg(i, { to: p })} />
+              {d.legs.length > 1 && <button className="ws-link tb-remove" onClick={() => set({ legs: d.legs.filter((_, j) => j !== i) })}>Remove</button>}
+            </div>
+          </li>))}
+      </ol>
+      {d.legs.length < 6 && <div className="tb-places tb-add"><button onClick={() => {
+        const prev = d.legs[d.legs.length - 1];
+        set({ legs: [...d.legs, { to: "", dayIdx: Math.min(6, (prev?.dayIdx ?? 0) + 1), earliest: 540, arriveBy: null }] });
+      }}>+ Add a stop</button></div>}
+    </section>}
+
+    <section className="tb-card" aria-label="Preferences">
+      <div className="tb-label">Preferences</div>
+      {avoidable.map((a) => (
+        <button key={a} className="ws-toggle" role="switch" aria-checked={d.avoid.includes(a)}
+          onClick={() => set({ avoid: d.avoid.includes(a) ? d.avoid.filter((x) => x !== a) : [...d.avoid, a] })}>
+          <span>🚧 Dodge {cap(a)} traffic</span><span className="ws-pill" aria-hidden><span /></span></button>))}
+      <button className="ws-toggle" role="switch" aria-checked={d.restrooms} onClick={() => set({ restrooms: !d.restrooms })}>
+        <span>🚻 Need restroom stops</span><span className="ws-pill" aria-hidden><span /></span></button>
+    </section>
+
+    <div className="tb-go">
+      <div className="tb-go-sum">{summary(d)}</div>
+      <button className="ws-btn ws-btn-primary" disabled={busy || !ready} onClick={() => onBuild(toRequest(d))}>
+        {busy ? (d.mode === "tour" ? "Planning your tour…" : "Composing your screen…") : d.mode === "tour" ? "✨ Plan my tour" : "Build my trip screen"}</button>
+    </div>
+  </div>;
+}

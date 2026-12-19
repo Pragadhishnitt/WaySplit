@@ -3,11 +3,13 @@ export type Service = { dep: number; dur: number; from: string; to: string; ref:
   dow: string /* Mon..Sun as 0/1 */; start: string; end: string /* YYYYMMDD */; approx: boolean };
 export type Option = { id: string; mode: Mode; label: string; hits: string[]; line?: [number, number][];
   hwyMin?: number; cityMin?: number; km?: number; vehicleCost?: number; seats?: number; // car, cab
-  fare?: number | null; services?: Service[] };                                        // bus, train
+  fare?: number | null; services?: Service[];                                          // bus, train
+  costNote?: string };                                                                 // where the cost comes from
 export type Stop = { id: string; name: string; lat: number; lon: number; veg: "only" | "yes" | "no" | "unknown";
   toilets: boolean; source: "osm" | "curated"; on: Record<string, { atKm: number; detourMin: number }> };
 export type Leg = { id: string; from: string; to: string; day: number; earliest: number; arriveBy: number | null;
-  visit: { name: string; needMin: number; closeMin: number } | null; options: Option[]; stops: Stop[] };
+  visit: { name: string; needMin: number; closeMin: number } | null; options: Option[]; stops: Stop[];
+  stopsNote?: string /* why stops is empty, when it is */ };
 export type Plan = { startDate: string /* YYYY-MM-DD */; ownCar: boolean; avoid: string[]; legs: Leg[] };
 export type Person = { name: string; diet: "strict-veg" | "veg" | "any" };
 /** Small, fast-changing data. Refreshed by its own Query; never part of the plan. */

@@ -1,0 +1,132 @@
+{
+  "fetchedAt": "2026-12-19T16:34:35.658Z",
+  "fuel": {
+    "petrolPerLitre": 107.74,
+    "city": "Chennai",
+    "asOf": "2026-12-19",
+    "source": "https://www.bankbazaar.com/fuel/petrol-price-chennai.html"
+  },
+  "tolls": {
+    "vellore>chennai": {
+      "car": 95,
+      "plazas": [
+        {
+          "name": "Chennasamudram (OSM: Walajapet Toll)",
+          "fee": 45,
+          "source": "https://www.goodreturns.in/chennasamudram-toll-plaza-tp598.html"
+        },
+        {
+          "name": "Nemili (Sriperumbudur)",
+          "fee": 50,
+          "source": "https://www.goodreturns.in/nemili-sriperumbudur-toll-plaza-tp620.html"
+        }
+      ]
+    },
+    "chennai>mamallapuram": {
+      "car": null,
+      "plazas": [
+        {
+          "name": "ECR Toll Plaza (Uthandi, TNRDC)",
+          "fee": null,
+          "source": "https://www.openstreetmap.org/node/7170102939"
+        },
+        {
+          "name": "ECR Toll Plaze, Kovalam",
+          "fee": null,
+          "source": "https://www.openstreetmap.org/node/7780356722"
+        }
+      ]
+    },
+    "mamallapuram>puducherry": {
+      "car": null,
+      "plazas": [
+        {
+          "name": "ECR Toll Plaza, Poonjeri",
+          "fee": null,
+          "source": "https://www.openstreetmap.org/node/5103999360"
+        },
+        {
+          "name": "unnamed toll booth near Mamallapuram",
+          "fee": null,
+          "source": "https://www.openstreetmap.org/node/6307724614"
+        }
+      ]
+    },
+    "chennai>puducherry": {
+      "car": 275,
+      "plazas": [
+        {
+          "name": "Vanagaram (Chennai Bypass) - Porur",
+          "fee": 55,
+          "source": "https://www.goodreturns.in/vanagaram-chennai-bypass-toll-plaza-tp642.html"
+        },
+        {
+          "name": "Paranur (Chengalpet)",
+          "fee": 75,
+          "source": "https://www.goodreturns.in/paranur-chengalpet-toll-plaza-tp626.html"
+        },
+        {
+          "name": "Athur (Tindivanam)",
+          "fee": 75,
+          "source": "https://www.goodreturns.in/athur-tindivanam-toll-plaza-tp595.html"
+        },
+        {
+          "name": "Morattandi",
+          "fee": 70,
+          "source": "https://www.goodreturns.in/morattandi-toll-plaza-tp616.html"
+        }
+      ]
+    }
+  },
+  "fares": {
+    "vellore>chennai": {
+      "bus": {
+        "amount": 138,
+        "basis": "COMPUTED, not a ticket price: official TNSTC Ultra Deluxe rate 100 paise/passenger-km × 138.2 km road distance (data/roads.json), Vellore–Chennai; excludes rounding, toll and levy surcharges",
+        "source": "http://www.arasubus.tn.gov.in/fare.php"
+      },
+      "train": {
+        "amount": 80,
+        "basis": "2S (reserved second sitting) adult fare, train 16552 CHENNAI EXPRESS, Katpadi Jn–Perambur (Chennai) (erail fare data)",
+        "source": "https://erail.in/rail/getTrains.aspx?Station_From=KPD&Station_To=PER&DataSource=0&Language=0&Cache=true"
+      }
+    },
+    "chennai>mamallapuram": {
+      "bus": null,
+      "train": null
+    },
+    "chennai>puducherry": {
+      "bus": {
+        "amount": 165,
+        "basis": "COMPUTED, not a ticket price: official TNSTC Ultra Deluxe rate 100 paise/passenger-km × 165 km road distance (data/roads.json), Chennai–Puducherry via NH45 road distance; excludes rounding, toll and levy surcharges",
+        "source": "http://www.arasubus.tn.gov.in/fare.php"
+      },
+      "train": {
+        "amount": 100,
+        "basis": "2S (reserved second sitting) adult fare, train 16115 MS PDY EXPRESS, Chennai Egmore–Pondicherry (erail fare data)",
+        "source": "https://erail.in/rail/getTrains.aspx?Station_From=MS&Station_To=PDY&DataSource=0&Language=0&Cache=true"
+      }
+    }
+  },
+  "sights": {
+    "mamallapuram": {
+      "name": "Mamallapuram Shore Temple",
+      "opening_hours": null,
+      "openMin": null,
+      "closeMin": null,
+      "source": "https://www.openstreetmap.org/way/370135158"
+    }
+  },
+  "notes": [
+    "HTTP 504 for https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+    "toll: Overpass verification of plaza nodes failed; used stored OSM coordinates",
+    "fetch failed for https://www.arasubus.tn.gov.in/fare.php: fetch failed",
+    "bus: official per-km rates (paise) from http://www.arasubus.tn.gov.in/fare.php: ordinary 58, express 75, ultra deluxe 100. Bus amounts are rate×km, not printed fares.",
+    "Shore Temple: no opening_hours tag on any OSM object named 'Shore Temple' (checked way/31586736, way/370135158, way/390473765); Wikidata Q1144279 has no opening-hours claim either. Keep the app's hours flagged as unverified.",
+    "tolls: car = one-way single-journey Car/Jeep/Van fee summed over plazas within 300 m of the primary car route (roads.json options[0]); null if any plaza on the route has no sourced fee.",
+    "tolls: vellore>chennai 'via Outer Ring Road' option additionally passes Vanagaram and Varadharajapuram (ORR, fee unsourced).",
+    "tolls: ECR (Chennai–Mamallapuram) plazas are TNRDC/state-run; tnrdc.com/toll-rates and toll.co.in had no fetchable car rate, so fees are null.",
+    "tolls: mamallapuram>puducherry matches (Poonjeri / unnamed booth) are 66–82 m from the line near the Mamallapuram end; they may sit on a slip road rather than the through route.",
+    "chennai>mamallapuram bus (MTC 588 etc.): no current official MTC fare table reachable (mtcbus.tn.gov.in times out; livechennai.com table looks outdated). Left null."
+  ]
+}

@@ -4,7 +4,7 @@ import { liveFor, NONE, recordedFor } from "../../../server/live";
 export async function POST(req: Request) {
   try {
     const trip = validTrip(await req.json().catch(() => null));
-    const plan = buildPlan(trip);
+    const plan = await buildPlan(trip, { stops: false });
     const mode = process.env.DATA_MODE ?? "auto";
     if (mode === "stock") return Response.json(NONE);
     if (mode === "recorded") return Response.json(recordedFor(trip, plan));

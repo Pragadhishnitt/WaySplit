@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { Overlay, Plan } from "../types";
-import { buildPlan, key, ROADS, type TripIn } from "./data";
+import { key, type TripIn } from "./data";
 
 const DAY = 1440;
 const SHORT_KM = 60;
@@ -17,12 +17,16 @@ const hhmm = (abs: number) => {
   return `${String(Math.floor(x / 60)).padStart(2, "0")}:${String(x % 60).padStart(2, "0")}`;
 };
 const pairOf = (l: { from: string; to: string }) => `${key(l.from)}>${key(l.to)}`;
-const shortLeg = (pair: string) => {
-  const r = ROADS[pair];
-  return !!r && Math.min(...r.options.map((o) => o.km)) <= SHORT_KM;
-};
+type PlanLeg = Plan["legs"][number];
+const roadKm = (l: PlanLeg) => Math.min(...l.options.filter((o) => o.km != null).map((o) => o.km!));
+const shortLeg = (l: PlanLeg) => roadKm(l) <= SHORT_KM;
+/** Saved endpoints of a leg's road, as [lat, lon]. */
+function ends(l: PlanLeg): [[number, number], [number, number]] | null {
+  const line = l.options.find((o) => (o.mode === "car" || o.mode === "cab") && o.line?.length)?.line;
+  return line ? [[line[0][1], line[0][0]], [line[line.length - 1][1], line[line.length - 1][0]]] : null;
+}
 
-// Each upstream answer is cached for 30 seconds.
+// Each MTC feed answer is cached for 30 seconds.
 const cache = new Map<string, { at: number; data: unknown }>();
 async function cached<T>(url: string, init?: RequestInit): Promise<T> {
   const hit = cache.get(url);
@@ -34,14 +38,54 @@ async function cached<T>(url: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
-async function tomtomMinutes(from: [number, number], to: [number, number]) {
-  const k = process.env.TOMTOM_KEY;
-  if (!k) return null;
-  const url = `https://api.tomtom.com/routing/1/calculateRoute/${from.join(",")}:${to.join(",")}/json?traffic=true&travelMode=car&key=${k}`;
-  const j: any = await cached(url);
-  const s = j?.routes?.[0]?.summary?.travelTimeInSeconds;
-  return typeof s === "number" ? Math.round(s / 60) : null;
+/* TomTom free tier: 2,500 non-tile requests a day. Spend it carefully:
+ * one shared answer per route for 5 minutes (car and cab share a road), in-flight calls de-duplicated,
+ * and a hard daily cap kept on disk so restarts don't reset it. Past the cap the screen shows typical times. */
+const TT_TTL = 5 * 60_000;
+const TT_DAILY_CAP = Number(process.env.TOMTOM_DAILY_CAP ?? 2000);
+const TT_USAGE = path.join(process.cwd(), "data/.tomtom-usage.json");
+const ttCache = new Map<string, { at: number; min: number | null }>();
+const ttFlight = new Map<string, Promise<number | null>>();
+const istDay = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+function spend(): boolean {
+  let u = { day: istDay(), calls: 0 };
+  try { const x = JSON.parse(fs.readFileSync(TT_USAGE, "utf8")); if (x.day === u.day) u = x; } catch { /* first call today */ }
+  if (u.calls >= TT_DAILY_CAP) return false;
+  u.calls++;
+  try { fs.writeFileSync(TT_USAGE, JSON.stringify(u)); } catch { /* read-only disk: cap still holds per process */ }
+  return true;
 }
+export function tomtomUsage() {
+  try { const x = JSON.parse(fs.readFileSync(TT_USAGE, "utf8")); return x.day === istDay() ? { ...x, cap: TT_DAILY_CAP } : { day: istDay(), calls: 0, cap: TT_DAILY_CAP }; }
+  catch { return { day: istDay(), calls: 0, cap: TT_DAILY_CAP }; }
+}
+async function tomtomMinutes(from: [number, number], to: [number, number]) {
+  const k = process.env.TOMTOM_KEY ?? process.env.TOMTOM_API_KEY;
+  if (!k) return null;
+  const route = `${from.join(",")}:${to.join(",")}`;
+  const hit = ttCache.get(route);
+  if (hit && Date.now() - hit.at < TT_TTL) return hit.min;
+  if (ttFlight.has(route)) return ttFlight.get(route)!;
+  const p = (async () => {
+    if (!spend()) return hit?.min ?? null; // over budget: keep the last answer if any, else typical
+    const res = await fetch(`https://api.tomtom.com/routing/1/calculateRoute/${route}/json?traffic=true&travelMode=car&key=${k}`,
+      { signal: AbortSignal.timeout(8000), cache: "no-store" });
+    if (!res.ok) throw new Error(`TomTom ${res.status}`);
+    const s = ((await res.json()) as any)?.routes?.[0]?.summary?.travelTimeInSeconds;
+    const min = typeof s === "number" ? Math.round(s / 60) : null;
+    ttCache.set(route, { at: Date.now(), min });
+    return min;
+  })().finally(() => ttFlight.delete(route));
+  ttFlight.set(route, p);
+  return p;
+}
+
+// The start lever spans -120..+600 min and live counts within 90 min of now:
+// skip the call when no lever position could use the answer.
+// Upper bound gets 4 h of slack: a late earlier leg can push the departure past the lever's reach.
+const SHIFT_MIN = -120, SHIFT_MAX = 600, LIVE_WINDOW = 90, CHAIN_SLACK = 240;
+const couldUseLive = (startAbs: number, nowAbs: number) =>
+  nowAbs >= startAbs + SHIFT_MIN - LIVE_WINDOW && nowAbs <= startAbs + SHIFT_MAX + LIVE_WINDOW + CHAIN_SLACK;
 
 type TripUpdates = { entity?: { tripUpdate?: { trip?: { tripId?: string }; stopTimeUpdate?: { arrival?: { delay?: number }; departure?: { delay?: number } }[] } }[] };
 async function mtcDelays(): Promise<Map<string, number> | null> {
@@ -59,19 +103,21 @@ async function mtcDelays(): Promise<Map<string, number> | null> {
 }
 
 /** Real upstream calls for the eligible legs of `plan`, keyed "legId/optionId". */
-export async function liveFor(trip: TripIn, plan: Plan = buildPlan(trip), now = Date.now()): Promise<Overlay> {
+export async function liveFor(trip: TripIn, plan: Plan, now = Date.now()): Promise<Overlay> {
   const nowAbs = nowAbsFor(plan.startDate, now);
   const today = Math.floor(nowAbs / DAY) + 1; // trip day number that is today in India
-  const legs = plan.legs.filter((l, i) => l.day === today && shortLeg(pairOf(trip.legs[i])));
+  const legs = plan.legs.filter((l) => l.day === today && shortLeg(l));
   if (!legs.length) return NONE;
   const road: Overlay["road"] = {}, delays: Overlay["delays"] = {};
   const mtc = legs.some((l) => l.options.some((o) => o.services?.some((s) => s.feed === "mtc")))
     ? await mtcDelays().catch(() => null) : null;
   for (const l of legs) {
-    const r = ROADS[pairOf(trip.legs[plan.legs.indexOf(l)])];
+    const e = ends(l);
+    const useRoad = couldUseLive((l.day - 1) * DAY + l.earliest, nowAbs);
     for (const o of l.options) {
       if (o.mode === "car" || o.mode === "cab") {
-        const m = await tomtomMinutes(r.from, r.to).catch(() => null);
+        if (!useRoad || !e) continue;
+        const m = await tomtomMinutes(e[0], e[1]).catch(() => null);
         if (m != null) road[`${l.id}/${o.id}`] = m;
       } else if (mtc) {
         const base = (l.day - 1) * DAY;
@@ -89,14 +135,14 @@ export async function liveFor(trip: TripIn, plan: Plan = buildPlan(trip), now = 
 export type Sample = { capturedAt: string; minuteOfDay: number; pairs: Record<string, { road: Record<string, number>; delays: Record<string, { trip: string; delayMin: number }[]> }> };
 const SAMPLE = path.join(process.cwd(), "data/live-sample.json");
 
-export function recordedFor(trip: TripIn, plan: Plan = buildPlan(trip)): Overlay {
+export function recordedFor(trip: TripIn, plan: Plan): Overlay {
   if (!fs.existsSync(SAMPLE)) return NONE;
   const s: Sample = JSON.parse(fs.readFileSync(SAMPLE, "utf8"));
   const road: Overlay["road"] = {}, delays: Overlay["delays"] = {};
   let day = 0;
   plan.legs.forEach((l, i) => {
     const pair = pairOf(trip.legs[i]), p = s.pairs[pair];
-    if (!p || !shortLeg(pair) || (day && l.day !== day)) return; // one capture describes one day
+    if (!p || !shortLeg(l) || (day && l.day !== day)) return; // one capture describes one day
     day = l.day;
     for (const [opt, m] of Object.entries(p.road)) if (l.options.some((o) => o.id === opt)) road[`${l.id}/${opt}`] = m;
     for (const [opt, d] of Object.entries(p.delays)) if (l.options.some((o) => o.id === opt)) delays[`${l.id}/${opt}`] = d;
