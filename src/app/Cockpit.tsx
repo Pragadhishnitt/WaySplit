@@ -6,6 +6,7 @@ import { GOLDEN } from "../golden";
 import { library } from "../library";
 import ModelCompare from "./ModelCompare";
 import TripBuilder from "./TripBuilder";
+import { ModeSwitch, useViewport } from "./viewport";
 
 const toolProvider = {
   live_legs: async (args: Record<string, unknown>) => {
@@ -57,6 +58,7 @@ type Patch = { change: string; rows: { name: string; old: string | null; now: st
 type Inspect = { id: string; prop?: string; line: string; lineNo: number; props: [string, string][]; via: [string, string][]; queries: [string, string][]; state: string[] };
 
 export default function Cockpit() {
+  const { mode } = useViewport();
   const [intent, setIntent] = useState("");
   const [program, setProgram] = useState("");
   const [busy, setBusy] = useState(false);
@@ -213,11 +215,12 @@ export default function Cockpit() {
   }
 
   return (
-    <div className={`ws-app${xray ? " ws-xray" : ""}`}>
+    <div className={`ws-app${xray ? " ws-xray" : ""}`} data-mode={mode}>
       {!program && <TripBuilder busy={busy} onBuild={(req) => { setIntent(req); compose(undefined, req); }} />}
       {program && <div className="ws-topbar">
         <button className="ws-link" onClick={reset} disabled={busy}>← New</button>
         <span className="ws-tools">
+          <ModeSwitch />
           <button className="ws-tool" onClick={share} disabled={busy} aria-label="Share this trip">🔗<span>Share</span></button>
           <button className="ws-tool" aria-pressed={xray} onClick={() => setXray(!xray)} aria-label="X-ray mode">🔬<span>X-ray</span></button>
           <button className="ws-tool" aria-pressed={lab} onClick={() => setLab(!lab)} aria-label="OpenUI lab">🧪<span>Lab</span></button>

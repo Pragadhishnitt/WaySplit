@@ -1,5 +1,5 @@
 import { action, createLibrary, defineComponent, defineFunction, reactive, useDataSources, useIsQueryLoading, useStateField, useTriggerAction } from "@openuidev/react-lang";
-import React, { useEffect, useRef } from "react";
+import React, { createContext, useContext, useEffect, useRef, useState } from "react";
 import { z } from "zod/v4";
 import * as calc from "./calc";
 
@@ -26,6 +26,16 @@ const ICON: Record<string, string> = { car: "🚗", cab: "🚕", bus: "🚌", tr
 const MODE: Record<string, string> = { car: "Car", cab: "Cab", bus: "Bus", train: "Train" };
 const dur = (m: number | null) => (m == null ? "" : m >= 60 ? `${Math.floor(m / 60)} h ${m % 60 ? `${m % 60} min` : ""}`.trim() : `${m} min`);
 const rupees = (n: number) => `₹${n.toLocaleString("en-IN")}`;
+const toMin = (t: string) => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
+
+type Strategy = "fastest" | "cheapest" | "car" | "reset";
+type NavBus = {
+  strategyRef: React.MutableRefObject<((s: Strategy) => void) | null>;
+  haltRef: React.MutableRefObject<((legId: string, stopId: string) => void) | null>;
+  legsRef: React.MutableRefObject<calc.Row[]>;
+  haltsRef: React.MutableRefObject<Record<string, string>>;
+};
+const NavCtx = createContext<NavBus | null>(null);
 
 /** The live_legs result, read from the renderer, so a recorded capture is never labelled live. */
 function useLive() {
@@ -40,6 +50,11 @@ function useCostNotes(legId: string) {
   const q = Object.values(ds?.queries ?? {}).find((x) => x.toolName === "plan_trip");
   const leg = ((q?.data as any)?.legs ?? []).find((l: any) => l.id === legId);
   return Object.fromEntries(((leg?.options ?? []) as any[]).map((o) => [o.id, String(o.costNote ?? "")])) as Record<string, string>;
+}
+function usePlanData() {
+  const ds = useDataSources();
+  const q = Object.values(ds?.queries ?? {}).find((x) => x.toolName === "plan_trip");
+  return (q?.data ?? null) as any;
 }
 function Basis({ basis, delayMin }: { basis: string; delayMin?: number }) {
   const live = useLive();
@@ -70,13 +85,19 @@ const TripMap = defineComponent({ name: "TripMap", description: "Map of all legs
   props: z.object({ plan: any, legs: any, selected: reactive(z.string()), active: z.string() }),
   component: ({ props }) => {
     const f = useStateField("leg", props.selected);
+    const nav = useContext(NavCtx);
     const box = useRef<HTMLDivElement>(null);
     const map = useRef<any>(null);
     const ready = useRef(false);
     const applyRef = useRef<() => void>(() => {});
     const pick = useRef(f.setValue);
     pick.current = f.setValue;
+    const [expanded, setExpanded] = useState(false);
     const plan = props.plan as any, legs = rows(props.legs);
+    const activeRow = legs.find((x) => x.id === props.active) ?? legs[0];
+    const activePlanLeg = (plan?.legs ?? []).find((l: any) => l.id === props.active);
+    const activeOpt = activePlanLeg?.options?.find((o: any) => o.id === activeRow?.picked) ?? activePlanLeg?.options?.[0];
+    const activeHaltId = nav?.haltsRef.current?.[props.active] ?? "";
 
     const features = (plan?.legs ?? []).flatMap((leg: any) => {
       const r = legs.find((x) => x.id === leg.id);
@@ -87,8 +108,57 @@ const TripMap = defineComponent({ name: "TripMap", description: "Map of all legs
       return [{ type: "Feature", properties: { id: leg.id, transit, active: leg.id === props.active },
         geometry: { type: "LineString", coordinates: line } }];
     });
+
+    // City/place pins for every leg's endpoints
+    const cityMap = new Map<string, { name: string; coord: [number, number]; active: boolean; legId: string }>();
+    for (const leg of (plan?.legs ?? [])) {
+      const r = legs.find((x) => x.id === leg.id);
+      const o = leg.options?.find((x: any) => x.id === r?.picked) ?? leg.options?.[0];
+      if (!o?.line?.length) continue;
+      const isAct = leg.id === props.active;
+      if (!cityMap.has(leg.from) || isAct) cityMap.set(leg.from, { name: leg.from, coord: o.line[0], active: isAct, legId: leg.id });
+      if (!cityMap.has(leg.to) || isAct) cityMap.set(leg.to, { name: leg.to, coord: o.line[o.line.length - 1], active: isAct, legId: leg.id });
+    }
+    const cityFeatures = [...cityMap.values()].map((c) => ({
+      type: "Feature",
+      properties: { name: c.name, active: c.active, legId: c.legId },
+      geometry: { type: "Point", coordinates: c.coord },
+    }));
+
+    // Food / restroom stops along the active road leg
+    const stopFeatures = (activePlanLeg?.stops ?? [])
+      .filter((s: any) => activeOpt && s.on?.[activeOpt.id])
+      .slice(0, 12)
+      .map((s: any) => ({
+        type: "Feature",
+        properties: {
+          id: s.id,
+          name: s.name,
+          legId: activePlanLeg.id,
+          selected: s.id === activeHaltId,
+          veg: s.veg === "only" ? 2 : s.veg === "yes" ? 1 : 0,
+        },
+        geometry: { type: "Point", coordinates: [s.lon, s.lat] },
+      }));
+
     const data = { type: "FeatureCollection", features };
-    const key = JSON.stringify(features.map((x: any) => [x.properties.id, x.properties.active, x.geometry.coordinates.length]));
+    const cityData = { type: "FeatureCollection", features: cityFeatures };
+    const stopData = { type: "FeatureCollection", features: stopFeatures };
+    const key = JSON.stringify([
+      features.map((x: any) => [x.properties.id, x.properties.active, x.geometry.coordinates.length]),
+      activeHaltId,
+      stopFeatures.length,
+    ]);
+
+    const fitAll = () => {
+      const m = map.current;
+      if (!m) return;
+      const pts = features.flatMap((x: any) => x.geometry.coordinates) as [number, number][];
+      if (pts.length) {
+        const lons = pts.map((p) => p[0]), lats = pts.map((p) => p[1]);
+        m.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]], { padding: 40, duration: 400 });
+      }
+    };
 
     useEffect(() => {
       let dead = false;
@@ -101,22 +171,49 @@ const TripMap = defineComponent({ name: "TripMap", description: "Map of all legs
         m.on("load", () => {
           box.current?.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
           m.addSource("legs", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+          m.addSource("cities", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+          m.addSource("stops", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
           const base = { source: "legs", layout: { "line-cap": "round", "line-join": "round" } } as const;
           m.addLayer({ ...base, id: "legs-hit", type: "line", paint: { "line-color": "#000", "line-opacity": 0, "line-width": 22 } });
           m.addLayer({ ...base, id: "legs-road", type: "line", filter: ["!", ["get", "transit"]],
-            paint: { "line-color": ["case", ["get", "active"], "#0f766e", "#64748b"], "line-width": ["case", ["get", "active"], 6, 4] } });
+            paint: { "line-color": ["case", ["get", "active"], "#0f766e", "#94a3b8"], "line-width": ["case", ["get", "active"], 6, 3.5] } });
           m.addLayer({ id: "legs-transit", type: "line", source: "legs", filter: ["get", "transit"],
             paint: { "line-color": ["case", ["get", "active"], "#7c3aed", "#94a3b8"], "line-width": ["case", ["get", "active"], 5, 3],
               "line-dasharray": [2, 1.5] } });
+          m.addLayer({ id: "stops-dots", type: "circle", source: "stops",
+            paint: {
+              "circle-radius": ["case", ["get", "selected"], 8, 5.5],
+              "circle-color": ["case", ["get", "selected"], "#7c3aed", ["==", ["get", "veg"], 2], "#15803d", ["==", ["get", "veg"], 1], "#0f766e", "#d97706"],
+              "circle-stroke-width": 2,
+              "circle-stroke-color": "#ffffff",
+            } });
+          m.addLayer({ id: "city-dots", type: "circle", source: "cities",
+            paint: {
+              "circle-radius": ["case", ["get", "active"], 6.5, 4.5],
+              "circle-color": ["case", ["get", "active"], "#0f1f1c", "#475569"],
+              "circle-stroke-width": 2,
+              "circle-stroke-color": "#ffffff",
+            } });
+          m.addLayer({ id: "city-labels", type: "symbol", source: "cities",
+            layout: { "text-field": ["get", "name"], "text-size": 11, "text-offset": [0, 1.2], "text-anchor": "top", "text-font": ["Noto Sans Bold"] },
+            paint: { "text-color": "#0f1f1c", "text-halo-color": "#ffffff", "text-halo-width": 1.5 } });
+
           m.on("click", "legs-hit", (e: any) => { const id = e.features?.[0]?.properties?.id; if (id) pick.current(id); });
-          m.on("mouseenter", "legs-hit", () => (m.getCanvas().style.cursor = "pointer"));
-          m.on("mouseleave", "legs-hit", () => (m.getCanvas().style.cursor = ""));
+          m.on("click", "city-dots", (e: any) => { const id = e.features?.[0]?.properties?.legId; if (id) pick.current(id); });
+          m.on("click", "stops-dots", (e: any) => {
+            const p = e.features?.[0]?.properties;
+            if (p?.id && p?.legId) nav?.haltRef.current?.(p.legId, p.id);
+          });
+          for (const lyr of ["legs-hit", "city-dots", "stops-dots"]) {
+            m.on("mouseenter", lyr, () => (m.getCanvas().style.cursor = "pointer"));
+            m.on("mouseleave", lyr, () => (m.getCanvas().style.cursor = ""));
+          }
           ready.current = true;
           applyRef.current();
         });
       })();
       return () => { dead = true; map.current?.remove(); map.current = null; ready.current = false; };
-    }, []);
+    }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
     // Latest data, applied when the map finishes loading or whenever the legs change.
     applyRef.current = () => {
@@ -124,25 +221,45 @@ const TripMap = defineComponent({ name: "TripMap", description: "Map of all legs
       const src = ready.current ? m?.getSource("legs") : null;
       if (!src) return;
       src.setData(data);
-      const pts = features.flatMap((x: any) => x.geometry.coordinates) as [number, number][];
-      if (pts.length) {
-        const lons = pts.map((p) => p[0]), lats = pts.map((p) => p[1]);
-        m.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]], { padding: 32, duration: 400 });
-      }
+      m.getSource("cities")?.setData(cityData);
+      m.getSource("stops")?.setData(stopData);
+      fitAll();
     };
     useEffect(() => {
       applyRef.current();
     }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    return <section className="ws-card ws-map-card">
-      <div ref={box} className="ws-map" data-testid="map" aria-label="Map of trip legs" />
-      <div className="ws-map-legend"><span><i className="ws-key-road" /> road</span><span><i className="ws-key-transit" /> bus / train (straight line)</span><span>Tap a line to inspect it</span></div>
+    useEffect(() => {
+      const t = setTimeout(() => map.current?.resize(), 60);
+      return () => clearTimeout(t);
+    }, [expanded]);
+
+    return <section className={`ws-card ws-map-card ws-sec-map${expanded ? " ws-map-expanded" : ""}`}>
+      <div className="ws-map-wrap">
+        <div ref={box} className="ws-map" data-testid="map" aria-label="Map of trip legs" />
+        {activeRow && <div className="ws-map-hud">
+          <span className="ws-map-pill">
+            <b>Day {activeRow.day}</b> · {activeRow.from} → {activeRow.to}
+            {activeOpt?.km ? <span className="ws-mono"> · {Math.round(activeOpt.km)} km</span> : null}
+          </span>
+          <span className="ws-map-btns">
+            <button type="button" className="ws-map-btn" onClick={fitAll} title="Fit all legs">⌖ Fit</button>
+            <button type="button" className="ws-map-btn" onClick={() => setExpanded((v) => !v)} aria-pressed={expanded}>
+              {expanded ? "✕ Shrink" : "⤢ Expand"}
+            </button>
+          </span>
+        </div>}
+      </div>
+      <div className="ws-map-legend">
+        <span><i className="ws-key-road" /> road</span>
+        <span><i className="ws-key-transit" /> bus / train</span>
+        {stopFeatures.length > 0 && <span><i className="ws-key-stop" /> food stops (tap pin)</span>}
+      </div>
     </section>;
   } });
 
 /* ---------- Day strip: each day's legs on a 05:00 to 24:00 clock ---------- */
 const STRIP0 = 300, STRIP1 = 1440;
-const toMin = (t: string) => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
 const pct = (m: number) => `${(Math.max(0, Math.min(1, (m - STRIP0) / (STRIP1 - STRIP0))) * 100).toFixed(2)}%`;
 function DayStrip({ legs, day, active, onPick }: { legs: calc.Row[]; day: number; active: string; onPick: (id: string) => void }) {
   const blocks = legs.filter((l) => !l.gap && (l.departDay === day || l.arriveDay === day)).map((l) => {
@@ -153,6 +270,7 @@ function DayStrip({ legs, day, active, onPick }: { legs: calc.Row[]; day: number
   return <div className="ws-strip" aria-hidden>
     {[6, 9, 12, 15, 18, 21].map((h) => <span key={h} className="ws-tick" style={{ left: pct(h * 60) }}><i>{h}</i></span>)}
     {blocks.map(({ l, a, b, late }) => <button key={l.id} tabIndex={-1} className={`ws-blk ws-blk-${l.mode}${l.id === active ? " ws-blk-on" : ""}`}
+      title={`${l.from} → ${l.to} (${l.departText}–${l.arriveText})`}
       style={{ left: pct(a), width: `calc(${pct(b)} - ${pct(a)})` }} onClick={() => onPick(l.id)}>
       {late != null && <span className="ws-blk-late" style={{ left: `${((late - a) / Math.max(1, b - a)) * 100}%` }} />}
       <span className="ws-blk-ico">{ICON[l.mode]}</span></button>)}
@@ -164,32 +282,54 @@ const LegChain = defineComponent({ name: "LegChain", description: "Legs grouped 
   props: z.object({ legs: any, selected: reactive(z.string()), active: z.string() }),
   component: ({ props }) => {
     const f = useStateField("leg", props.selected);
+    const nav = useContext(NavCtx);
     const loading = useIsQueryLoading();
     const list = rows(props.legs);
+    if (nav) nav.legsRef.current = list;
     if (!list.length) return loading ? <Skeleton lines={4} /> : null;
     const days = [...new Set(list.map((l) => l.day))];
-    return <section className="ws-card">
-      <h2 className="ws-h2">Your legs</h2>
-      {days.map((d) => (
-        <div key={d} className="ws-day">
+    const apply = (s: Strategy) => nav?.strategyRef.current?.(s);
+    return <section className="ws-card ws-sec-chain">
+      <div className="ws-sec-head">
+        <h2 className="ws-h2">Your legs</h2>
+        <div className="ws-strat" role="group" aria-label="One-tap trip optimizer">
+          <button type="button" onClick={() => apply("fastest")} title="Pick earliest arrival for every leg (0 model calls)">⚡ Fastest</button>
+          <button type="button" onClick={() => apply("cheapest")} title="Pick lowest fare for every leg (0 model calls)">💰 Cheapest</button>
+          <button type="button" onClick={() => apply("car")} title="Prefer own car / cab where available">🚗 Road</button>
+          <button type="button" onClick={() => apply("reset")} title="Reset custom picks">↺ Reset</button>
+        </div>
+      </div>
+      {days.map((d) => {
+        const dayLegs = list.filter((l) => l.day === d);
+        return <div key={d} className="ws-day">
           <div className="ws-day-label">Day {d}</div>
           <DayStrip legs={list} day={d} active={props.active} onPick={(id) => f.setValue(id)} />
-          <ol className="ws-chain">{list.filter((l) => l.day === d).map((l) => {
+          <ol className="ws-chain">{dayLegs.map((l, idx) => {
             const bad = l.gap || l.slipped || l.lateBy > 0 || l.visitShort;
-            return <li key={l.id} className={`ws-chain-item${bad ? " ws-bad" : ""}`}>
-              <button className="ws-leg" data-testid={`leg-${l.id}`} aria-pressed={l.id === props.active} onClick={() => f.setValue(l.id)}>
-                <span className="ws-leg-icon" aria-hidden>{l.gap ? "✕" : ICON[l.mode]}</span>
-                <span className="ws-leg-body">
-                  <span className="ws-leg-title">{l.from} → {l.to}</span>
-                  <span className="ws-leg-time">{l.gap ? "no option" : <>{MODE[l.mode]} · {l.departText} → {l.arriveText}{l.arriveDay !== l.day ? ` (day ${l.arriveDay})` : ""}</>}
-                    {" "}<Basis basis={l.basis} delayMin={l.delayMin} /></span>
-                  <Flags l={l} />
-                </span>
-              </button>
-            </li>;
+            const prev = idx > 0 ? dayLegs[idx - 1] : null;
+            const bufferMin = prev && !prev.gap && !l.gap && prev.arriveDay === l.departDay
+              ? toMin(l.departText) - toMin(prev.arriveText) : null;
+            return <React.Fragment key={l.id}>
+              {bufferMin != null && bufferMin >= 0 && (
+                <li className={`ws-buffer${bufferMin < 25 ? " ws-buffer-tight" : ""}`}>
+                  <span>{bufferMin < 25 ? "⚠" : "⏱"} {dur(bufferMin)} transfer buffer in {l.from}</span>
+                </li>
+              )}
+              <li className={`ws-chain-item${bad ? " ws-bad" : ""}`}>
+                <button className="ws-leg" data-testid={`leg-${l.id}`} aria-pressed={l.id === props.active} onClick={() => f.setValue(l.id)}>
+                  <span className="ws-leg-icon" aria-hidden>{l.gap ? "✕" : ICON[l.mode]}</span>
+                  <span className="ws-leg-body">
+                    <span className="ws-leg-title">{l.from} → {l.to}</span>
+                    <span className="ws-leg-time ws-mono">{l.gap ? "no option" : <>{MODE[l.mode]} · {l.departText} → {l.arriveText}{l.arriveDay !== l.day ? ` (day ${l.arriveDay})` : ""}</>}
+                      {" "}<Basis basis={l.basis} delayMin={l.delayMin} /></span>
+                    <Flags l={l} />
+                  </span>
+                </button>
+              </li>
+            </React.Fragment>;
           })}</ol>
-        </div>
-      ))}
+        </div>;
+      })}
     </section>;
   } });
 
@@ -198,34 +338,69 @@ const LegOptions = defineComponent({ name: "LegOptions", description: "Car, cab,
   props: z.object({ legs: any, picks: reactive(z.record(z.string(), z.string())), active: z.string() }),
   component: ({ props }) => {
     const f = useStateField("picks", props.picks);
+    const nav = useContext(NavCtx);
     const loading = useIsQueryLoading();
-    const leg = rows(props.legs).find((l) => l.id === props.active);
+    const list = rows(props.legs);
+    const leg = list.find((l) => l.id === props.active);
     const notes = useCostNotes(props.active);
+
+    if (nav) {
+      nav.strategyRef.current = (s: Strategy) => {
+        if (s === "reset") { f.setValue({}); return; }
+        const next: Record<string, string> = {};
+        for (const l of list) {
+          const open = l.options.filter((o) => !o.blocked && o.durationMin != null);
+          if (!open.length) continue;
+          const sorted = [...open].sort((a, b) => {
+            if (s === "cheapest") return (a.perHead ?? 1e9) - (b.perHead ?? 1e9) || (a.durationMin ?? 1e9) - (b.durationMin ?? 1e9);
+            if (s === "car") return Number(b.mode === "car") - Number(a.mode === "car") || Number(b.mode === "cab") - Number(a.mode === "cab") || (a.durationMin ?? 1e9) - (b.durationMin ?? 1e9);
+            return (a.durationMin ?? 1e9) - (b.durationMin ?? 1e9);
+          });
+          next[l.id] = sorted[0].id;
+        }
+        f.setValue(next);
+      };
+    }
+
     if (!leg) return loading ? <Skeleton lines={5} /> : null;
-    return <section className="ws-card">
-      <h2 className="ws-h2">Day {leg.day} · {leg.from} → {leg.to}</h2>
+    const durs = leg.options.filter((o) => !o.blocked && o.durationMin != null).map((o) => o.durationMin!);
+    const maxDur = durs.length ? Math.max(...durs) : 0;
+    const minDur = durs.length ? Math.min(...durs) : 0;
+
+    return <section className="ws-card ws-sec-options">
+      <div className="ws-sec-head">
+        <h2 className="ws-h2">Day {leg.day} · {leg.from} → {leg.to}</h2>
+        <span className="ws-muted ws-small">{leg.options.filter((o) => !o.blocked).length} of {leg.options.length} available</span>
+      </div>
       <Flags l={leg} />
-      <div className="ws-options">{leg.options.map((o) => (
-        <button key={o.id} className={`ws-opt${o.selected ? " ws-opt-on" : ""}`} data-testid={`o-${o.id}`} disabled={o.blocked} aria-pressed={o.selected}
+      <div className="ws-options">{leg.options.map((o) => {
+        const barW = o.durationMin && maxDur > 0 ? Math.max(14, Math.round((o.durationMin / maxDur) * 100)) : 0;
+        const fastest = !o.blocked && o.durationMin != null && o.durationMin === minDur && durs.length > 1;
+        return <button key={o.id} className={`ws-opt${o.selected ? " ws-opt-on" : ""}`} data-testid={`o-${o.id}`} disabled={o.blocked} aria-pressed={o.selected}
           onClick={() => f.setValue({ ...((f.value as object) ?? {}), [leg.id]: o.id })}>
           <span className="ws-opt-head">
             <span className="ws-opt-mode"><span aria-hidden>{ICON[o.mode]}</span> {o.label}{o.ref ? <span className="ws-ref"> {o.mode === "train" ? "#" : ""}{o.ref}</span> : null}</span>
-            {o.selected && <span className="ws-chosen">Chosen</span>}
+            <span className="ws-opt-badges">
+              {fastest && <span className="ws-badge ws-b-timetable">Fastest</span>}
+              {o.selected && <span className="ws-chosen">Chosen</span>}
+            </span>
           </span>
-          {o.departText ? <span className="ws-opt-time">
+          {o.departText ? <span className="ws-opt-time ws-mono">
             <b>{o.departText}</b> → <b>{o.arriveText}</b>{o.arriveDay != null && o.arriveDay !== leg.day ? ` (day ${o.arriveDay})` : ""}
             <span className="ws-muted"> · {dur(o.durationMin)}</span>
           </span> : null}
+          {barW > 0 && !o.blocked && <span className="ws-dur-bar" aria-hidden><span style={{ width: `${barW}%` }} /></span>}
           <span className="ws-opt-meta">
             <Basis basis={o.basis} delayMin={o.delayMin} />
             {o.approx && <span className="ws-badge ws-b-approx">approx.</span>}
-            <span className={o.perHead == null ? "ws-unknown" : "ws-cost"}>{o.perHead == null ? "fare unknown"
+            <span className={`${o.perHead == null ? "ws-unknown" : "ws-cost"} ws-mono`}>{o.perHead == null ? "fare unknown"
               : `${o.mode === "train" ? "from " : o.mode === "bus" || o.mode === "cab" ? "≈ " : ""}${rupees(o.perHead)} / head`}</span>
           </span>
           {notes[o.id] && <span className="ws-muted ws-small">{o.perHead == null && (o.mode === "bus" || o.mode === "train") ? "No fare source for this route yet" : notes[o.id]}</span>}
           {o.boardAt && <span className="ws-muted ws-small">Board {o.boardAt} → {o.alightAt}</span>}
           {o.blocked && <span className="ws-why">✕ {o.why}</span>}
-        </button>))}
+        </button>;
+      })}
       </div>
       {leg.missing.length > 0 && <p className="ws-muted ws-small">None in our data: {leg.missing.map((m) => MODE[m].toLowerCase()).join(", ")}.</p>}
     </section>;
@@ -237,12 +412,20 @@ const StopMatrix = defineComponent({ name: "StopMatrix", description: "Traveller
   props: z.object({ rows: any, halts: reactive(z.record(z.string(), z.string())), legId: z.string() }),
   component: ({ props }) => {
     const f = useStateField("halts", props.halts);
+    const nav = useContext(NavCtx);
     const cur = (f.value ?? {}) as Record<string, string>;
+    if (nav) {
+      nav.haltsRef.current = cur;
+      nav.haltRef.current = (legId: string, stopId: string) => {
+        const prev = (f.value ?? {}) as Record<string, string>;
+        f.setValue({ ...prev, [legId]: prev[legId] === stopId ? "" : stopId });
+      };
+    }
     const list = ((props.rows as any[]) ?? []);
     const ds = useDataSources();
     const planLeg = ((Object.values(ds?.queries ?? {}).find((x) => x.toolName === "plan_trip")?.data as any)?.legs ?? []).find((l: any) => l.id === props.legId);
     const people: string[] = list[0]?.cells?.map((c: any) => c.name) ?? [];
-    return <section className="ws-card">
+    return <section className="ws-card ws-sec-matrix">
       <h2 className="ws-h2">Who can eat where</h2>
       {!list.length ? <p className="ws-muted ws-small">{planLeg?.stopsNote ?? "No food stops to show. Food stops apply to car and cab legs, within your max detour."}</p> :
       <>
@@ -260,7 +443,7 @@ const StopMatrix = defineComponent({ name: "StopMatrix", description: "Traveller
             </tr>;
           })}</tbody>
         </table></div>
-        <p className="ws-muted ws-small">Tap a stop to add a meal halt to this leg. Diet is from OpenStreetMap tags; “unknown” means untagged, not non-veg.</p>
+        <p className="ws-muted ws-small">Tap a stop (or pin on the map) to add a meal halt to this leg. Diet is from OpenStreetMap tags; “unknown” means untagged, not non-veg.</p>
       </>}
     </section>;
   } });
@@ -272,19 +455,55 @@ const TripSummary = defineComponent({ name: "TripSummary", description: "Finish 
     const t = props.totals as any;
     const loading = useIsQueryLoading();
     const live = useLive();
+    const nav = useContext(NavCtx);
+    const plan = usePlanData();
+    const [copied, setCopied] = useState(false);
+
     if (!t) return loading ? <Skeleton lines={2} /> : null;
-    const liveText = t.liveLegs ? `${t.liveLegs} ${t.liveLegs === 1 ? "leg" : "legs"} ${t.liveMode === "recorded" ? `recorded ${t.liveAsOf}` : `live ${t.liveAsOf}`}`
+    const liveText = t.liveLegs ? `${t.liveLegs} ${t.liveLegs === 1 ? "leg" : "legs"} ${t.liveMode === "recorded" ? `recorded ${live.asOf}` : `live ${live.asOf}`}`
       : live.loading ? "checking live data…" : "no live data · typical times";
-    return <section className="ws-card ws-summary" data-testid="summary">
+
+    const copyBrief = async () => {
+      const legs = nav?.legsRef.current ?? [];
+      const halts = nav?.haltsRef.current ?? {};
+      const lines = [
+        `🧭 WaySplit Crew Brief (${plan?.startDate ?? "Trip"})`,
+        `Arrive: ${t.endsText || "—"} | Est. ${rupees(t.perHead)}${t.unknownFares ? "+?" : ""} / head`,
+        "",
+        ...legs.map((l) => {
+          const opt = l.options.find((o) => o.selected);
+          const haltId = halts[l.id];
+          const stop = haltId ? plan?.legs?.find((pl: any) => pl.id === l.id)?.stops?.find((s: any) => s.id === haltId) : null;
+          const main = l.gap
+            ? `Day ${l.day}: ${l.from} → ${l.to} — ⚠ No option works`
+            : `Day ${l.day}: ${l.from} → ${l.to} via ${MODE[l.mode]}${opt?.ref ? ` #${opt.ref}` : ""} (${l.departText} → ${l.arriveText})${l.perHead != null ? ` · ${rupees(l.perHead)}/head` : ""}`;
+          return stop ? `${main}\n   🍽️ Meal halt: ${stop.name}` : main;
+        }),
+      ];
+      try {
+        await navigator.clipboard.writeText(lines.join("\n"));
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2500);
+      } catch {
+        // ignore clipboard errors
+      }
+    };
+
+    return <section className="ws-card ws-summary ws-sec-summary" data-testid="summary">
       <div className="ws-sum-main">
-        <div><div className="ws-muted ws-small">You arrive</div><div className="ws-big">{t.endsText || "—"}</div></div>
+        <div><div className="ws-muted ws-small">You arrive</div><div className="ws-big ws-mono">{t.endsText || "—"}</div></div>
         <div className="ws-right"><div className="ws-muted ws-small">Per head</div>
-          <div className="ws-big">{rupees(t.perHead)}{t.unknownFares ? <span className="ws-plus">+?</span> : null}</div></div>
+          <div className="ws-big ws-mono">{rupees(t.perHead)}{t.unknownFares ? <span className="ws-plus">+?</span> : null}</div></div>
       </div>
-      <div className="ws-sum-chips">
-        <span className={`ws-chip ${t.problems ? "ws-chip-bad" : "ws-chip-ok"}`}>{t.problems ? `⚠ ${t.problems} of ${t.legs} legs have a problem` : `✓ ${t.legs === 1 ? "Leg works" : `All ${t.legs} legs work`}`}</span>
-        {t.unknownFares ? <span className="ws-chip ws-chip-warn">{t.unknownFares} unknown {t.unknownFares === 1 ? "fare" : "fares"}</span> : null}
-        <span className={`ws-chip ${t.liveLegs ? (t.liveMode === "recorded" ? "ws-chip-rec" : "ws-chip-live") : ""}`}>{liveText}</span>
+      <div className="ws-sum-bottom">
+        <div className="ws-sum-chips">
+          <span className={`ws-chip ${t.problems ? "ws-chip-bad" : "ws-chip-ok"}`}>{t.problems ? `⚠ ${t.problems} of ${t.legs} legs have a problem` : `✓ ${t.legs === 1 ? "Leg works" : `All ${t.legs} legs work`}`}</span>
+          {t.unknownFares ? <span className="ws-chip ws-chip-warn">{t.unknownFares} unknown {t.unknownFares === 1 ? "fare" : "fares"}</span> : null}
+          <span className={`ws-chip ${t.liveLegs ? (t.liveMode === "recorded" ? "ws-chip-rec" : "ws-chip-live") : ""}`}>{liveText}</span>
+        </div>
+        <button type="button" className="ws-brief-btn" onClick={copyBrief} title="Copy WhatsApp-ready crew brief (0 model calls)">
+          {copied ? "✓ Copied brief!" : "📋 Copy crew brief"}
+        </button>
       </div>
     </section>;
   } });
@@ -298,7 +517,7 @@ const Lever = defineComponent({ name: "Lever", description: "Numeric slider boun
     const set = (n: number) => f.setValue(Math.min(props.max, Math.max(props.min, n)));
     const shown = props.min < 0 && v > 0 ? `+${v}` : String(v);
     return <div className="ws-lever">
-      <div className="ws-lever-top"><span>{props.label}</span><b>{shown}{props.unit}</b></div>
+      <div className="ws-lever-top"><span>{props.label}</span><b className="ws-mono">{shown}{props.unit}</b></div>
       <div className="ws-lever-row">
         <button className="ws-step" aria-label={`${props.label} minus`} disabled={v <= props.min} onClick={() => set(v - props.step)}>−</button>
         <input type="range" aria-label={props.label} min={props.min} max={props.max} step={props.step} value={v}
@@ -318,11 +537,11 @@ const Toggle = defineComponent({ name: "Toggle", description: "On/off veto bound
 
 const LeverPanel = defineComponent({ name: "LeverPanel", description: "Group of levers and vetoes",
   props: z.object({ levers: z.array(z.union([Lever.ref, Toggle.ref])) }),
-  component: ({ props, renderNode }) => <section className="ws-card"><h2 className="ws-h2">Levers</h2><div className="ws-levers">{renderNode(props.levers)}</div></section> });
+  component: ({ props, renderNode }) => <section className="ws-card ws-sec-levers"><h2 className="ws-h2">What-if levers</h2><div className="ws-levers">{renderNode(props.levers)}</div></section> });
 
 const Notice = defineComponent({ name: "Notice", description: "Short caveat or tip. Never put computed numbers here",
   props: z.object({ tone: z.enum(["info", "warn"]), text: z.string() }),
-  component: ({ props }) => <p className={`ws-notice ws-notice-${props.tone}`}>{props.tone === "warn" ? "⚠ " : "ℹ "}{props.text}</p> });
+  component: ({ props }) => <p className={`ws-notice ws-notice-${props.tone} ws-sec-notice`}>{props.tone === "warn" ? "⚠ " : "ℹ "}{props.text}</p> });
 
 const TapButton = defineComponent({ name: "TapButton", description: "Button",
   props: z.object({ label: z.string(), action: action(), variant: z.enum(["primary", "secondary"]).optional() }),
@@ -331,7 +550,7 @@ const TapButton = defineComponent({ name: "TapButton", description: "Button",
 
 const ActionBar = defineComponent({ name: "ActionBar", description: "Sticky bottom buttons",
   props: z.object({ buttons: z.array(TapButton.ref) }),
-  component: ({ props, renderNode }) => <div className="ws-actionbar">{renderNode(props.buttons)}</div> });
+  component: ({ props, renderNode }) => <div className="ws-actionbar ws-sec-bar">{renderNode(props.buttons)}</div> });
 
 /* ---------- Tour itinerary: the model writes the story, @Timeline supplies the facts ---------- */
 const DayCard = defineComponent({ name: "DayCard", description: "One tour day: place, a short title and 2-4 highlights in words. Never put times, prices or distances in the text",
@@ -360,12 +579,34 @@ const DayCard = defineComponent({ name: "DayCard", description: "One tour day: p
 
 const Itinerary = defineComponent({ name: "Itinerary", description: "Tour plan: one DayCard per day, swipeable",
   props: z.object({ days: z.array(DayCard.ref) }),
-  component: ({ props, renderNode }) => <section className="ws-itinerary" aria-label="Day by day"><div className="ws-itin-track">{renderNode(props.days)}</div></section> });
+  component: ({ props, renderNode }) => <section className="ws-itinerary ws-sec-itinerary" aria-label="Day by day"><div className="ws-itin-track">{renderNode(props.days)}</div></section> });
 
 const Section = z.union([Itinerary.ref, TripMap.ref, LegChain.ref, LegOptions.ref, StopMatrix.ref, TripSummary.ref, LeverPanel.ref, Notice.ref, ActionBar.ref]);
 const Cockpit = defineComponent({ name: "Cockpit", description: "The one screen. Sections render top to bottom",
   props: z.object({ title: z.string(), summary: z.string(), sections: z.array(Section) }),
-  component: ({ props, renderNode }) => <main className="ws-cockpit"><header className="ws-head"><h1>{props.title}</h1><p>{props.summary}</p></header>{renderNode(props.sections)}</main> });
+  component: ({ props, renderNode }) => {
+    const strategyRef = useRef<((s: Strategy) => void) | null>(null);
+    const haltRef = useRef<((legId: string, stopId: string) => void) | null>(null);
+    const legsRef = useRef<calc.Row[]>([]);
+    const haltsRef = useRef<Record<string, string>>({});
+    const rootRef = useRef<HTMLElement>(null);
+    const jumpTo = (sel: string) => {
+      rootRef.current?.querySelector(sel)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+    return <NavCtx.Provider value={{ strategyRef, haltRef, legsRef, haltsRef }}>
+      <main ref={rootRef} className="ws-cockpit">
+        <header className="ws-head"><h1>{props.title}</h1><p>{props.summary}</p></header>
+        <nav className="ws-jumpbar" aria-label="Quick sections">
+          <button type="button" onClick={() => jumpTo(".ws-sec-map")}>🗺️ Map</button>
+          <button type="button" onClick={() => jumpTo(".ws-sec-chain")}>🔀 Legs</button>
+          <button type="button" onClick={() => jumpTo(".ws-sec-options")}>⚡ Options</button>
+          <button type="button" onClick={() => jumpTo(".ws-sec-matrix")}>🍽️ Food</button>
+          <button type="button" onClick={() => jumpTo(".ws-sec-levers")}>🎛️ Levers</button>
+        </nav>
+        <div className="ws-cockpit-grid">{renderNode(props.sections)}</div>
+      </main>
+    </NavCtx.Provider>;
+  } });
 
 export const library = createLibrary({ root: "Cockpit",
   components: [Cockpit, Itinerary, DayCard, TripMap, LegChain, LegOptions, StopMatrix, TripSummary, LeverPanel, Lever, Toggle, Notice, ActionBar, TapButton],
