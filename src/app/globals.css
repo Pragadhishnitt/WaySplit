@@ -483,6 +483,14 @@ button:disabled { cursor: not-allowed; }
   background: linear-gradient(160deg, var(--accent-soft), var(--rec-soft)); font-size: 12px; font-weight: 700; color: var(--ink); }
 .tb-tour-day i { font-style: normal; font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; }
 .tb-interests button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.tb-dodge-add { display: flex; gap: 8px; align-items: center; }
+.tb-dodge-add .tb-search { flex: 1; min-width: 0; }
+.tb-clear-btn { min-height: 32px; font-size: 13px; }
+.tb-stop-tag { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); min-width: 58px; }
+.tb-stop-dest { margin-bottom: 4px; }
+.tb-min-est { font-size: 12px; color: var(--muted); background: #f6f8f8; border-radius: 10px; padding: 5px 10px; }
+.tb-unreal { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; }
+.tb-fix-btn { border: 1px solid var(--bad); background: #fff; color: var(--bad); border-radius: 8px; padding: 3px 9px; font-size: 12px; font-weight: 700; }
 
 /* ===== OpenUI hero features ===== */
 .ws-tools { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }

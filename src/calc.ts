@@ -51,7 +51,15 @@ function evaluate(plan: Plan, live: Overlay | null, leg: Leg, o: Option, heads: 
     halt = stop ? Math.round(stop.detourMin) + haltMins : 0;
     const lm = live?.road?.[key];
     const fresh = lm != null && Math.abs(ready - live!.nowAbs) <= LIVE_WINDOW;
-    if (fresh) basis = "live";
+    if (fresh) {
+      basis = "live";
+      const explicitDelay = live?.trafficDelay?.[key];
+      const baseMin = hwy + (o.cityMin ?? 0);
+      delayMin = explicitDelay != null ? explicitDelay : Math.max(0, lm! - baseMin);
+    } else {
+      const city = Math.round((o.cityMin ?? 0) * cityFactor((ready + hwy) % DAY));
+      delayMin = Math.max(0, city - (o.cityMin ?? 0));
+    }
     arr = ready + (fresh ? lm! : hwy + Math.round((o.cityMin ?? 0) * cityFactor((ready + hwy) % DAY))) + halt;
   } else {
     const today = live ? Math.floor(live.nowAbs / DAY) : -1, delays = live?.delays?.[key] ?? [];
@@ -95,6 +103,19 @@ export function timeline(plan: any, live: Overlay | null, people: Person[], pick
     carHere = carHere && chosen?.mode === "car";
     const due = leg.arriveBy == null ? null : (leg.day - 1) * DAY + leg.arriveBy;
     const lateBy = chosen && due != null ? Math.max(0, chosen.arr! - due) : 0;
+    const fastestOpen = [...open].sort((a, b) => a.arr! - b.arr!)[0] ?? null;
+    const unrealisticArriveBy = due != null && !!fastestOpen && fastestOpen.arr! > due;
+    const fastestArriveText = fastestOpen ? hhmm(fastestOpen.arr!) : "";
+    const heavyTraffic = !!chosen && (chosen.mode === "car" || chosen.mode === "cab") && chosen.delayMin >= 15;
+    const betterAlt = heavyTraffic
+      ? open.find((o) => o.id !== chosen!.id && (o.arr! - o.halt) < (chosen!.arr! - chosen!.halt))
+        ?? open.find((o) => o.id !== chosen!.id && o.delayMin < chosen!.delayMin)
+      : null;
+    const dodgeAdvice = heavyTraffic
+      ? betterAlt
+        ? `Heavy traffic (+${chosen!.delayMin} min) — better to dodge via ${betterAlt.label} (${hhmm(betterAlt.arr!)})`
+        : `Heavy traffic (+${chosen!.delayMin} min) — consider dodging or shifting start`
+      : "";
     const clock = chosen ? chosen.arr! % DAY : 0;
     return {
       id: leg.id, from: leg.from, to: leg.to, day: leg.day, gap: !chosen,
@@ -102,6 +123,7 @@ export function timeline(plan: any, live: Overlay | null, people: Person[], pick
       departText: chosen ? hhmm(chosen.dep!) : "", arriveText: chosen ? hhmm(chosen.arr!) : "",
       departDay: chosen ? dayOf(chosen.dep!) : leg.day, arriveDay: chosen ? dayOf(chosen.arr!) : leg.day,
       slipped: !!chosen && dayOf(chosen.dep!) > leg.day, lateBy,
+      unrealisticArriveBy, fastestArriveText, dodgeAdvice,
       night: !!chosen && (clock >= 21 * 60 || clock < 5 * 60),
       visitNote, visitShort: !!leg.visit && !!chosen && used < leg.visit.needMin,
       perHead: chosen?.perHead ?? null,

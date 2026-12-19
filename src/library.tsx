@@ -71,12 +71,14 @@ function Flags({ l }: { l: calc.Row }) {
   const f: [string, string][] = [];
   if (l.gap) f.push(["bad", "No option works"]);
   if (l.slipped) f.push(["bad", `Slipped to day ${l.departDay}`]);
-  if (l.lateBy > 0) f.push(["bad", `Late by ${dur(l.lateBy)}`]);
+  if (l.unrealisticArriveBy) f.push(["bad", `Unrealistic arrive-by: fastest road/rail arrives ${l.fastestArriveText}`]);
+  else if (l.lateBy > 0) f.push(["bad", `Late by ${dur(l.lateBy)}`]);
+  if (l.dodgeAdvice) f.push(["warn", l.dodgeAdvice]);
   if (l.visitShort) f.push(["bad", l.visitNote]);
   else if (l.visitNote) f.push(["ok", l.visitNote]);
   if (l.night) f.push(["warn", "Night arrival"]);
   if (!f.length) return null;
-  return <div className="ws-flags">{f.map(([t, s]) => <span key={s} className={`ws-flag ws-flag-${t}`}>{t === "bad" ? "⚠ " : t === "warn" ? "☾ " : "✓ "}{s}</span>)}</div>;
+  return <div className="ws-flags">{f.map(([t, s]) => <span key={s} className={`ws-flag ws-flag-${t}`}>{t === "bad" ? "⚠ " : t === "warn" ? (s.startsWith("Heavy") ? "🚦 " : "☾ ") : "✓ "}{s}</span>)}</div>;
 }
 
 /* ---------- TripMap ---------- */

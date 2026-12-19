@@ -15,4 +15,5 @@ export type Person = { name: string; diet: "strict-veg" | "veg" | "any" };
 /** Small, fast-changing data. Refreshed by its own Query; never part of the plan. */
 export type Overlay = { mode: "live" | "recorded" | "none"; asOf: string; nowAbs: number; // minutes since startDate 00:00
   road: Record<string, number>;                                  // "legId/optionId" -> traffic-aware minutes
+  trafficDelay?: Record<string, number>;                         // "legId/optionId" -> extra minutes due to traffic
   delays: Record<string, { trip: string; delayMin: number }[]> }; // "legId/optionId" -> delay of today's run

@@ -4,7 +4,7 @@ import type { Overlay, Plan } from "../types";
 import { key, type TripIn } from "./data";
 
 const DAY = 1440;
-const SHORT_KM = 60;
+const SHORT_KM = 350;
 const MTC = "https://maps.reclaim.city/mapsv2/rt/";
 export const NONE: Overlay = { mode: "none", asOf: "", nowAbs: -99999, road: {}, delays: {} };
 
@@ -44,8 +44,8 @@ async function cached<T>(url: string, init?: RequestInit): Promise<T> {
 const TT_TTL = 5 * 60_000;
 const TT_DAILY_CAP = Number(process.env.TOMTOM_DAILY_CAP ?? 2000);
 const TT_USAGE = path.join(process.cwd(), "data/.tomtom-usage.json");
-const ttCache = new Map<string, { at: number; min: number | null }>();
-const ttFlight = new Map<string, Promise<number | null>>();
+const ttCache = new Map<string, { at: number; data: { min: number; delayMin: number } | null }>();
+const ttFlight = new Map<string, Promise<{ min: number; delayMin: number } | null>>();
 const istDay = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 function spend(): boolean {
   let u = { day: istDay(), calls: 0 };
@@ -64,17 +64,19 @@ async function tomtomMinutes(from: [number, number], to: [number, number]) {
   if (!k) return null;
   const route = `${from.join(",")}:${to.join(",")}`;
   const hit = ttCache.get(route);
-  if (hit && Date.now() - hit.at < TT_TTL) return hit.min;
+  if (hit && Date.now() - hit.at < TT_TTL) return hit.data;
   if (ttFlight.has(route)) return ttFlight.get(route)!;
   const p = (async () => {
-    if (!spend()) return hit?.min ?? null; // over budget: keep the last answer if any, else typical
+    if (!spend()) return hit?.data ?? null; // over budget: keep the last answer if any, else typical
     const res = await fetch(`https://api.tomtom.com/routing/1/calculateRoute/${route}/json?traffic=true&travelMode=car&key=${k}`,
       { signal: AbortSignal.timeout(8000), cache: "no-store" });
     if (!res.ok) throw new Error(`TomTom ${res.status}`);
-    const s = ((await res.json()) as any)?.routes?.[0]?.summary?.travelTimeInSeconds;
-    const min = typeof s === "number" ? Math.round(s / 60) : null;
-    ttCache.set(route, { at: Date.now(), min });
-    return min;
+    const sum = ((await res.json()) as any)?.routes?.[0]?.summary;
+    const min = typeof sum?.travelTimeInSeconds === "number" ? Math.round(sum.travelTimeInSeconds / 60) : null;
+    const delayMin = typeof sum?.trafficDelayInSeconds === "number" ? Math.round(sum.trafficDelayInSeconds / 60) : 0;
+    const data = min != null ? { min, delayMin } : null;
+    ttCache.set(route, { at: Date.now(), data });
+    return data;
   })().finally(() => ttFlight.delete(route));
   ttFlight.set(route, p);
   return p;
@@ -108,7 +110,7 @@ export async function liveFor(trip: TripIn, plan: Plan, now = Date.now()): Promi
   const today = Math.floor(nowAbs / DAY) + 1; // trip day number that is today in India
   const legs = plan.legs.filter((l) => l.day === today && shortLeg(l));
   if (!legs.length) return NONE;
-  const road: Overlay["road"] = {}, delays: Overlay["delays"] = {};
+  const road: Overlay["road"] = {}, trafficDelay: NonNullable<Overlay["trafficDelay"]> = {}, delays: Overlay["delays"] = {};
   const mtc = legs.some((l) => l.options.some((o) => o.services?.some((s) => s.feed === "mtc")))
     ? await mtcDelays().catch(() => null) : null;
   for (const l of legs) {
@@ -118,7 +120,10 @@ export async function liveFor(trip: TripIn, plan: Plan, now = Date.now()): Promi
       if (o.mode === "car" || o.mode === "cab") {
         if (!useRoad || !e) continue;
         const m = await tomtomMinutes(e[0], e[1]).catch(() => null);
-        if (m != null) road[`${l.id}/${o.id}`] = m;
+        if (m != null) {
+          road[`${l.id}/${o.id}`] = m.min;
+          if (m.delayMin > 0) trafficDelay[`${l.id}/${o.id}`] = m.delayMin;
+        }
       } else if (mtc) {
         const base = (l.day - 1) * DAY;
         const soon = (o.services ?? []).filter((s) => s.feed === "mtc" && base + s.dep >= nowAbs - 60 && base + s.dep <= nowAbs + 180);
@@ -128,7 +133,7 @@ export async function liveFor(trip: TripIn, plan: Plan, now = Date.now()): Promi
     }
   }
   if (!Object.keys(road).length && !Object.keys(delays).length) return { ...NONE, nowAbs };
-  return { mode: "live", asOf: hhmm(nowAbs), nowAbs, road, delays };
+  return { mode: "live", asOf: hhmm(nowAbs), nowAbs, road, trafficDelay, delays };
 }
 
 /** One real capture, stored by place pair so it can be replayed for any trip. Never shown as live. */
