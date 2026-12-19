@@ -1,0 +1,17 @@
+{
+ "capturedAt": "2026-12-19T13:42:49.101Z",
+ "minuteOfDay": 1152,
+ "pairs": {
+  "chennai>mamallapuram": {
+   "road": {},
+   "delays": {
+    "bus": [
+     {
+      "trip": "561-S-UP-179187",
+      "delayMin": 8
+     }
+    ]
+   }
+  }
+ }
+}

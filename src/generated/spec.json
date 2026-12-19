@@ -1,0 +1,601 @@
+{
+  "root": "Cockpit",
+  "components": {
+    "Cockpit": {
+      "signature": "Cockpit(title: string, summary: string, sections: (TripMap | LegChain | LegOptions | StopMatrix | TripSummary | LeverPanel | Notice | ActionBar)[])",
+      "description": "The one screen. Sections render top to bottom"
+    },
+    "TripMap": {
+      "signature": "TripMap(plan: any, legs: any, selected: $binding<string>, active: string)",
+      "description": "Map of all legs; tap a leg to inspect it"
+    },
+    "LegChain": {
+      "signature": "LegChain(legs: any, selected: $binding<string>, active: string)",
+      "description": "Legs grouped by day with knock-on warnings. Omit for one-leg trips"
+    },
+    "LegOptions": {
+      "signature": "LegOptions(legs: any, picks: $binding<Record<string, string>>, active: string)",
+      "description": "Car, cab, bus and train choices for the active leg"
+    },
+    "StopMatrix": {
+      "signature": "StopMatrix(rows: any, halts: $binding<Record<string, string>>, legId: string)",
+      "description": "Traveller x stop matrix for the active road leg; tap to add a halt"
+    },
+    "TripSummary": {
+      "signature": "TripSummary(totals: any)",
+      "description": "Finish time, problems and cost per head"
+    },
+    "LeverPanel": {
+      "signature": "LeverPanel(levers: (Lever | Toggle)[])",
+      "description": "Group of levers and vetoes"
+    },
+    "Lever": {
+      "signature": "Lever(label: string, value: $binding<number>, min: number, max: number, step: number, unit?: string)",
+      "description": "Numeric slider bound to a $variable"
+    },
+    "Toggle": {
+      "signature": "Toggle(label: string, value: $binding<boolean>)",
+      "description": "On/off veto bound to a $variable"
+    },
+    "Notice": {
+      "signature": "Notice(tone: \"info\" | \"warn\", text: string)",
+      "description": "Short caveat or tip. Never put computed numbers here"
+    },
+    "ActionBar": {
+      "signature": "ActionBar(buttons: TapButton[])",
+      "description": "Sticky bottom buttons"
+    },
+    "TapButton": {
+      "signature": "TapButton(label: string, action: ActionExpression, variant?: \"primary\" | \"secondary\")",
+      "description": "Button"
+    }
+  },
+  "functions": {
+    "Timeline": {
+      "signature": "Timeline(plan: any, live: any, people: any, picks: any, halts: any, haltMins: number, shiftMin: number, dodge: boolean)",
+      "description": "Every leg with chosen option, times and knock-on effects"
+    },
+    "ActiveLeg": {
+      "signature": "ActiveLeg(legs: any, wanted: string) → string",
+      "description": "Leg being inspected: the tapped one, else the first with a problem"
+    },
+    "Totals": {
+      "signature": "Totals(legs: any, live: any)",
+      "description": "Cost per head, problem count, finish time and how much is live"
+    },
+    "StopFit": {
+      "signature": "StopFit(plan: any, legs: any, legId: string, people: any, maxDetour: number, strictVeg: boolean, needToilet?: boolean)",
+      "description": "Who can eat where on the active road leg"
+    },
+    "MapsUrl": {
+      "signature": "MapsUrl(plan: any, legs: any, legId: string, halts: any) → string",
+      "description": "Google Maps link for one leg"
+    }
+  },
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "Cockpit": {
+        "$ref": "#/$defs/Cockpit"
+      },
+      "TripMap": {
+        "$ref": "#/$defs/TripMap"
+      },
+      "LegChain": {
+        "$ref": "#/$defs/LegChain"
+      },
+      "LegOptions": {
+        "$ref": "#/$defs/LegOptions"
+      },
+      "StopMatrix": {
+        "$ref": "#/$defs/StopMatrix"
+      },
+      "TripSummary": {
+        "$ref": "#/$defs/TripSummary"
+      },
+      "LeverPanel": {
+        "$ref": "#/$defs/LeverPanel"
+      },
+      "Lever": {
+        "$ref": "#/$defs/Lever"
+      },
+      "Toggle": {
+        "$ref": "#/$defs/Toggle"
+      },
+      "Notice": {
+        "$ref": "#/$defs/Notice"
+      },
+      "ActionBar": {
+        "$ref": "#/$defs/ActionBar"
+      },
+      "TapButton": {
+        "$ref": "#/$defs/TapButton"
+      }
+    },
+    "required": [
+      "Cockpit",
+      "TripMap",
+      "LegChain",
+      "LegOptions",
+      "StopMatrix",
+      "TripSummary",
+      "LeverPanel",
+      "Lever",
+      "Toggle",
+      "Notice",
+      "ActionBar",
+      "TapButton"
+    ],
+    "additionalProperties": false,
+    "$defs": {
+      "Cockpit": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TripMap"
+                },
+                {
+                  "$ref": "#/$defs/LegChain"
+                },
+                {
+                  "$ref": "#/$defs/LegOptions"
+                },
+                {
+                  "$ref": "#/$defs/StopMatrix"
+                },
+                {
+                  "$ref": "#/$defs/TripSummary"
+                },
+                {
+                  "$ref": "#/$defs/LeverPanel"
+                },
+                {
+                  "$ref": "#/$defs/Notice"
+                },
+                {
+                  "$ref": "#/$defs/ActionBar"
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "title",
+          "summary",
+          "sections"
+        ],
+        "additionalProperties": false,
+        "description": "The one screen. Sections render top to bottom"
+      },
+      "TripMap": {
+        "type": "object",
+        "properties": {
+          "plan": {},
+          "legs": {},
+          "selected": {
+            "type": "string"
+          },
+          "active": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "plan",
+          "legs",
+          "selected",
+          "active"
+        ],
+        "additionalProperties": false,
+        "description": "Map of all legs; tap a leg to inspect it"
+      },
+      "LegChain": {
+        "type": "object",
+        "properties": {
+          "legs": {},
+          "selected": {
+            "type": "string"
+          },
+          "active": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "legs",
+          "selected",
+          "active"
+        ],
+        "additionalProperties": false,
+        "description": "Legs grouped by day with knock-on warnings. Omit for one-leg trips"
+      },
+      "LegOptions": {
+        "type": "object",
+        "properties": {
+          "legs": {},
+          "picks": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "active": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "legs",
+          "picks",
+          "active"
+        ],
+        "additionalProperties": false,
+        "description": "Car, cab, bus and train choices for the active leg"
+      },
+      "StopMatrix": {
+        "type": "object",
+        "properties": {
+          "rows": {},
+          "halts": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "legId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "rows",
+          "halts",
+          "legId"
+        ],
+        "additionalProperties": false,
+        "description": "Traveller x stop matrix for the active road leg; tap to add a halt"
+      },
+      "TripSummary": {
+        "type": "object",
+        "properties": {
+          "totals": {}
+        },
+        "required": [
+          "totals"
+        ],
+        "additionalProperties": false,
+        "description": "Finish time, problems and cost per head"
+      },
+      "LeverPanel": {
+        "type": "object",
+        "properties": {
+          "levers": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Lever"
+                },
+                {
+                  "$ref": "#/$defs/Toggle"
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "levers"
+        ],
+        "additionalProperties": false,
+        "description": "Group of levers and vetoes"
+      },
+      "Lever": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "type": "number"
+          },
+          "min": {
+            "type": "number"
+          },
+          "max": {
+            "type": "number"
+          },
+          "step": {
+            "type": "number"
+          },
+          "unit": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "value",
+          "min",
+          "max",
+          "step"
+        ],
+        "additionalProperties": false,
+        "description": "Numeric slider bound to a $variable"
+      },
+      "Toggle": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "label",
+          "value"
+        ],
+        "additionalProperties": false,
+        "description": "On/off veto bound to a $variable"
+      },
+      "Notice": {
+        "type": "object",
+        "properties": {
+          "tone": {
+            "type": "string",
+            "enum": [
+              "info",
+              "warn"
+            ]
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tone",
+          "text"
+        ],
+        "additionalProperties": false,
+        "description": "Short caveat or tip. Never put computed numbers here"
+      },
+      "ActionBar": {
+        "type": "object",
+        "properties": {
+          "buttons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/TapButton"
+            }
+          }
+        },
+        "required": [
+          "buttons"
+        ],
+        "additionalProperties": false,
+        "description": "Sticky bottom buttons"
+      },
+      "TapButton": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "action": {
+            "$ref": "#/$defs/ActionExpression"
+          },
+          "variant": {
+            "type": "string",
+            "enum": [
+              "primary",
+              "secondary"
+            ]
+          }
+        },
+        "required": [
+          "label",
+          "action"
+        ],
+        "additionalProperties": false,
+        "description": "Button"
+      },
+      "ActionExpression": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "open_url"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "url"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "continue_conversation"
+              },
+              "context": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string"
+              },
+              "params": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "functions": {
+      "Timeline": {
+        "description": "Every leg with chosen option, times and knock-on effects",
+        "params": {
+          "type": "object",
+          "properties": {
+            "plan": {},
+            "live": {},
+            "people": {},
+            "picks": {},
+            "halts": {},
+            "haltMins": {
+              "type": "number"
+            },
+            "shiftMin": {
+              "type": "number"
+            },
+            "dodge": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "plan",
+            "live",
+            "people",
+            "picks",
+            "halts",
+            "haltMins",
+            "shiftMin",
+            "dodge"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "ActiveLeg": {
+        "description": "Leg being inspected: the tapped one, else the first with a problem",
+        "params": {
+          "type": "object",
+          "properties": {
+            "legs": {},
+            "wanted": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "legs",
+            "wanted"
+          ],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "string"
+        }
+      },
+      "Totals": {
+        "description": "Cost per head, problem count, finish time and how much is live",
+        "params": {
+          "type": "object",
+          "properties": {
+            "legs": {},
+            "live": {}
+          },
+          "required": [
+            "legs",
+            "live"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "StopFit": {
+        "description": "Who can eat where on the active road leg",
+        "params": {
+          "type": "object",
+          "properties": {
+            "plan": {},
+            "legs": {},
+            "legId": {
+              "type": "string"
+            },
+            "people": {},
+            "maxDetour": {
+              "type": "number"
+            },
+            "strictVeg": {
+              "type": "boolean"
+            },
+            "needToilet": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "plan",
+            "legs",
+            "legId",
+            "people",
+            "maxDetour",
+            "strictVeg",
+            "needToilet"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "MapsUrl": {
+        "description": "Google Maps link for one leg",
+        "params": {
+          "type": "object",
+          "properties": {
+            "plan": {},
+            "legs": {},
+            "legId": {
+              "type": "string"
+            },
+            "halts": {}
+          },
+          "required": [
+            "plan",
+            "legs",
+            "legId",
+            "halts"
+          ],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

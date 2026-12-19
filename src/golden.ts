@@ -1,0 +1,31 @@
+export const GOLDEN = `root = Cockpit("Vellore to Puducherry", "3 days · 4 friends · 1 strict veg · dodge Porur", [summary, map, chain, options, matrix, levers, bar])
+$leg = ""
+$picks = {}
+$halts = {}
+$shift = 0
+$detour = 15
+$halt = 30
+$dodge = true
+$strict = true
+people = [{name: "Arun", diet: "any"}, {name: "Priya", diet: "strict-veg"}, {name: "Kiran", diet: "any"}, {name: "Sam", diet: "any"}]
+trip = {startDate: "2027-01-09", ownCar: true, avoid: ["porur"], legs: [{from: "Vellore", to: "Chennai", day: 1, earliest: "08:00"}, {from: "Chennai", to: "Mamallapuram", day: 2, earliest: "09:00"}, {from: "Mamallapuram", to: "Puducherry", day: 3, earliest: "09:00", arriveBy: "14:00"}]}
+plan = Query("plan_trip", trip, {startDate: "", ownCar: false, avoid: [], legs: []})
+live = Query("live_legs", trip, {mode: "none", asOf: "", nowAbs: -99999, road: {}, delays: {}}, 60)
+legs = @Timeline(plan, live, people, $picks, $halts, $halt, $shift, $dodge)
+active = @ActiveLeg(legs, $leg)
+summary = TripSummary(@Totals(legs, live))
+map = TripMap(plan, legs, $leg, active)
+chain = LegChain(legs, $leg, active)
+options = LegOptions(legs, $picks, active)
+matrix = StopMatrix(@StopFit(plan, legs, active, people, $detour, $strict), $halts, active)
+levers = LeverPanel([shiftLever, detourLever, haltLever, dodgeToggle, strictToggle])
+shiftLever = Lever("Start earlier / later", $shift, -120, 600, 30, " min")
+detourLever = Lever("Max detour", $detour, 0, 30, 5, " min")
+haltLever = Lever("Meal halt", $halt, 15, 60, 5, " min")
+dodgeToggle = Toggle("Dodge Porur", $dodge)
+strictToggle = Toggle("Strict veg veto", $strict)
+bar = ActionBar([go, refresh, more])
+go = TapButton("Open this leg in Maps", @OpenUrl(@MapsUrl(plan, legs, active, $halts)), "primary")
+refresh = TapButton("Refresh live", @Run(live), "secondary")
+more = TapButton("Add a constraint", @ToAssistant("Add a constraint", {picks: $picks, halts: $halts, shift: $shift, detour: $detour, halt: $halt, dodge: $dodge, strict: $strict}), "secondary")
+`;
