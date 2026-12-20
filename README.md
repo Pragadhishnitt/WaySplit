@@ -4,7 +4,16 @@ Change one leg and see the whole group trip update. Pick a bus, check where the 
 
 [Live website](https://waysplit-one.vercel.app/) · [Interactive demo](https://waysplit-one.vercel.app/?demo=1) · [Demo video](demo/Waysplit.mp4)
 
-[Phone and desktop screenshots](docs/screenshots/) · [Design study and review](docs/design.md)
+![WaySplit desktop cockpit showing the route map, day-by-day itinerary, and travel options](docs/screenshots/1440-full.png)
+
+<p align="center">
+  <img src="docs/screenshots/390-blocked.png" alt="Phone view showing why the car is unavailable on a later leg" width="260">
+  <img src="docs/screenshots/390-applied.png" alt="Phone view after applying the restroom constraint" width="260">
+</p>
+
+On mobile, switching to the bus can leave the car behind for the next leg. Adding a restroom constraint updates the stop choices while keeping the selected travel mode.
+
+[All screenshots](docs/screenshots/) · [Design study and review](docs/design.md)
 
 ## Run locally
 
@@ -14,7 +23,18 @@ Live composition uses server-side `LLM_MODEL` and either `LLM_API_KEY` or `THESY
 
 To try **Refresh live**, open the live website and create a short trip departing today around the current time in India. The interactive demo uses a saved trip and skips live traffic.
 
-## How OpenUI does the real work
+## How it works
+
+```mermaid
+flowchart LR
+    Intent["Trip request"] --> Compose["Next.js compose API"]
+    Compose <-->|"Prompt and streamed OpenUI Lang"| Model["Model gateway"]
+    Compose -->|"OpenUI program"| Cockpit["Browser cockpit"]
+    Cockpit <-->|"Routes, stops, and timetables"| Plan["Trip planning API"]
+    Cockpit <-->|"Traffic and transit delays"| Live["Live refresh API"]
+    Controls["Change a mode, stop, or departure time"] --> Calc["Browser recalculates the trip"]
+    Calc --> Cockpit
+```
 
 - **Library.** [src/library.tsx](src/library.tsx) defines 14 components and five browser functions. The CLI serializes their ordered Zod definitions into [the spec](src/generated/spec.json). The server builds the prompt from that contract, two examples, tool definitions and edit rules.
 - **Program.** The model streams OpenUI Lang through [the compose route](src/app/api/compose/route.ts). The [shell](src/app/Cockpit.tsx) feeds it to OpenUI’s Renderer. Open **View program** during composition or use X-ray in the tools menu. The coast trip has a day-by-day LegChain. A one-leg drive can omit it and render LegOptions directly. A tour can add Itinerary and DayCard.
@@ -31,6 +51,13 @@ To try **Refresh live**, open the live website and create a short trip departing
 5. With connectivity, choose **New trip** and **Chennai by 11** to see the smaller model-composed screen.
 
 Regenerate the offline snapshot with `npx tsx scripts/save-demo.ts` after updating the golden trip or saved inputs. The map uses a local cartographic rendering of [OpenFreeMap](https://openfreemap.org/) vector tiles, © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), with OSRM road geometry. Bus and train lines connect endpoints schematically. Other regions and the optional street map use MapLibre. [India_GTFS](https://github.com/reclaimchennai/India_GTFS) timetables are unofficial. Missing services indicate coverage gaps. Approximate timings can be interpolated. Prices are estimates and seats and cab availability are unknown.
+
+## Open-source credits
+
+- **Generative UI and app framework.** OpenUI provides the component library tooling and streaming renderer. Next.js and React power the app and its API routes. [OpenUI](https://github.com/thesysdev/openui) · [Next.js](https://nextjs.org/) · [React](https://react.dev/)
+- **Maps and routing.** MapLibre GL JS renders the street map with OpenFreeMap tiles and data from OpenStreetMap contributors. OSRM provides driving routes, Nominatim finds places, and Overpass looks up stops and points of interest along the route. [MapLibre](https://maplibre.org/) · [OpenFreeMap](https://openfreemap.org/) · [OpenStreetMap](https://www.openstreetmap.org/copyright) · [OSRM](https://project-osrm.org/) · [Nominatim](https://nominatim.org/) · [Overpass API](https://wiki.openstreetmap.org/wiki/Overpass_API)
+- **Transit data.** Reclaim Chennai’s India_GTFS project provides bus and rail timetables and links to live feeds such as Chennai MTC trip updates. [India_GTFS](https://github.com/reclaimchennai/India_GTFS)
+- **Interface details.** Zod defines the component input schemas, Lucide provides icons, and Fontsource packages Manrope and JetBrains Mono for local hosting. [Zod](https://zod.dev/) · [Lucide](https://lucide.dev/) · [Fontsource](https://fontsource.org/)
 
 ## Checks
 
