@@ -26,7 +26,12 @@ type Index = {
   sStart: Int32Array; sPos: Int32Array; posPat: Int32Array;
 };
 
-const FILE = process.env.TRANSIT_INDEX ?? path.join(process.cwd(), "data", "transit-index.json.gz");
+// Only the bundled index belongs in the deployment trace. A runtime override
+// points to a separate file supplied by the host.
+function readIndex() {
+  if (process.env.TRANSIT_INDEX) return fs.readFileSync(/* turbopackIgnore: true */ process.env.TRANSIT_INDEX);
+  return fs.readFileSync(path.join(process.cwd(), "data", "transit-index.json.gz"));
+}
 const CELL = 0.1; // degrees, ~11 km
 const cellKey = (i: number, j: number) => i * 100000 + j;
 
@@ -34,7 +39,7 @@ let cache: Index | null = null;
 
 function load(): Index {
   if (cache) return cache;
-  const raw: Raw = JSON.parse(zlib.gunzipSync(fs.readFileSync(FILE)).toString("utf8"));
+  const raw: Raw = JSON.parse(zlib.gunzipSync(readIndex()).toString("utf8"));
   const nS = raw.stops.length, nP = raw.pats.length;
   const lat = new Float64Array(nS), lon = new Float64Array(nS), name: string[] = new Array(nS);
   const grid = new Map<number, number[]>();

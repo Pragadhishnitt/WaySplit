@@ -15,19 +15,21 @@ export const cityFactor = (m: number) =>
 const ok = (p: any): p is Plan => !!p && !!p.startDate && Array.isArray(p.legs) && p.legs.length > 0;
 const dayOf = (abs: number) => Math.floor(abs / DAY) + 1;
 
-function runsOn(s: Service, startDate: string, dayIndex: number) {
-  const d = new Date(`${startDate}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + dayIndex);
-  const ymd = d.toISOString().slice(0, 10).replace(/-/g, "");
-  return ymd >= s.start && ymd <= s.end && s.dow[(d.getUTCDay() + 6) % 7] === "1";
-}
 /** Earliest-arriving departure at or after `ready`, today or else tomorrow. */
 function nextService(list: Service[], startDate: string, ready: number, late: (s: Service, k: number) => number) {
   const first = Math.floor(ready / DAY);
   for (let k = first; k <= first + 1; k++) {
-    const found = list.filter((s) => k * DAY + s.dep + late(s, k) >= ready && runsOn(s, startDate, k))
-      .map((s) => ({ s, dep: k * DAY + s.dep + late(s, k), arr: k * DAY + s.dep + late(s, k) + s.dur }))
-      .sort((a, b) => a.arr - b.arr)[0];
+    const date = new Date(startDate + "T00:00:00Z");
+    date.setUTCDate(date.getUTCDate() + k);
+    const ymd = date.toISOString().slice(0, 10).replace(/-/g, "");
+    const weekday = (date.getUTCDay() + 6) % 7;
+    let found: {s: Service; dep: number; arr: number} | null = null;
+    for (const s of list) {
+      if (ymd < s.start || ymd > s.end || s.dow[weekday] !== "1") continue;
+      const dep = k * DAY + s.dep + late(s, k);
+      const arr = dep + s.dur;
+      if (dep >= ready && (!found || arr < found.arr)) found = { s, dep, arr };
+    }
     if (found) return found;
   }
   return null;

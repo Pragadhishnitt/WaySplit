@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ModeSwitch } from "./viewport";
+
 
 /** Tap-only trip builder. Produces an exact request; the model only composes the screen (and, for tours, picks the stops). */
 type Diet = "any" | "veg" | "strict-veg";
@@ -61,7 +61,7 @@ const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
 function week() {
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-  return Array.from({ length: 7 }, (_, i) => {
+  return Array.from({ length: 9 }, (_, i) => {
     const d = new Date(`${today}T00:00:00Z`);
     d.setUTCDate(d.getUTCDate() + i);
     return { iso: d.toISOString().slice(0, 10), dow: d.toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" }),
@@ -73,8 +73,8 @@ const TOUR0: Tour = { days: 4, dayIdx: 0, earliest: 480, interests: [], pace: "b
 export function presets(): { name: string; blurb: string; icon: string; draft: Draft }[] {
   const days = week();
   const sat = Math.max(0, days.findIndex((d) => d.dow === "Sat"));
-  const coast: LegIn[] = [{ to: "Chennai", dayIdx: sat, earliest: 480, arriveBy: null }, { to: "Mamallapuram", dayIdx: Math.min(6, sat + 1), earliest: 540, arriveBy: null },
-    { to: "Puducherry", dayIdx: Math.min(6, sat + 2), earliest: 540, arriveBy: 840 }];
+  const coast: LegIn[] = [{ to: "Chennai", dayIdx: sat, earliest: 480, arriveBy: null }, { to: "Mamallapuram", dayIdx: sat + 1, earliest: 540, arriveBy: null },
+    { to: "Puducherry", dayIdx: sat + 2, earliest: 540, arriveBy: 840 }];
   const base = { avoid: [] as string[], restrooms: false, tour: { ...TOUR0, dayIdx: sat } };
   return [
     { name: "Coast weekend", icon: "🏖️", blurb: "4 friends · 1 strict veg · own car · 3 days",
@@ -209,20 +209,8 @@ export default function TripBuilder({ busy, onBuild }: { busy: boolean; onBuild:
 
   return <div className="tb">
     <header className="tb-hero">
-      <div className="tb-hero-top">
-        <div className="ws-brand"><span className="ws-logo" aria-hidden>⑂</span> WaySplit <span className="tb-tag">Navigator Cockpit</span></div>
-        <ModeSwitch className="ws-mode-hero" />
-      </div>
-      <div className="tb-hero-body">
-        <h1 className="ws-hero">Change one leg. See the whole trip move.</h1>
-        <p>Built for South India navigators. One model call builds your live cockpit; every tap, detour, and mode swap after that computes locally on real bus &amp; train timetables.</p>
-        <div className="tb-pillars" aria-label="Capabilities">
-          <span>⚡ 0-call ripple math</span>
-          <span>🚆 Real GTFS timetables</span>
-          <span>🍽️ Per-person diet matrix</span>
-          <span>🗺️ Live route &amp; halt pins</span>
-        </div>
-      </div>
+      <h1>Build your trip</h1>
+      <p>Choose each stop or let OpenUI plan a tour around your group.</p>
     </header>
 
     <div className="tb-grid">
@@ -274,7 +262,7 @@ export default function TripBuilder({ busy, onBuild }: { busy: boolean; onBuild:
         <section className="tb-card" aria-label="Preferences">
           <div className="tb-card-head">
             <span className="tb-label">Traffic &amp; Stops</span>
-            <span className="tb-hint">Live traffic checked on build</span>
+            <span className="tb-hint">Live traffic where available</span>
           </div>
           {dodgeList.map((a) => (
             <button key={a} className="ws-toggle" role="switch" aria-checked={d.avoid.includes(a)}
@@ -366,12 +354,12 @@ export default function TripBuilder({ busy, onBuild }: { busy: boolean; onBuild:
           </ol>
           {d.legs.length < 6 && <div className="tb-places tb-add"><button onClick={() => {
             const prev = d.legs[d.legs.length - 1];
-            set({ legs: [...d.legs, { to: "", dayIdx: Math.min(6, (prev?.dayIdx ?? 0) + 1), earliest: 540, arriveBy: null }] });
+            set({ legs: [...d.legs, { to: "", dayIdx: Math.min(days.length - 1, (prev?.dayIdx ?? 0) + 1), earliest: 540, arriveBy: null }] });
           }}>+ Add a stop</button></div>}
         </section>}
 
         <section className="tb-blueprint" aria-label="Trip blueprint">
-          <div className="tb-label">Live blueprint</div>
+          <div className="tb-label">Trip preview</div>
           <div className="tb-bp-chain">
             {d.mode === "tour"
               ? <span>{d.start || "?"} <i aria-hidden>→</i> {d.tour.days}-day AI tour {d.tour.back ? `→ ${d.start || "?"}` : ""}</span>

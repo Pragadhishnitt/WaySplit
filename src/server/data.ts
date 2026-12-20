@@ -86,7 +86,8 @@ function roadCost(o: { mode: "car" | "cab"; km: number }, toll: number | null) {
 export async function buildPlan(trip: TripIn, opts: { stops?: boolean } = {}): Promise<Plan> {
   const avoid = (trip.avoid ?? []).map((s) => String(s).toLowerCase());
   // Areas to dodge, found on the map once per plan.
-  const avoidAt = (await Promise.all(avoid.map(async (n) => [n, await geocode(n).catch(() => null)] as const)))
+  const needsLookup = trip.legs.some(l => !ROADS[key(l.from) + ">" + key(l.to)]);
+  const avoidAt = (await Promise.all((needsLookup ? avoid : []).map(async (n) => [n, await geocode(n).catch(() => null)] as const)))
     .filter(([, p]) => p) as [string, Place][];
   const legs: Leg[] = await Promise.all(trip.legs.map(async (l, i) => {
     const a = key(l.from), b = key(l.to), pair = `${a}>${b}`;
