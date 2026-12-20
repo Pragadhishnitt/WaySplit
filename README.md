@@ -2,13 +2,17 @@
 
 Change one leg and see the whole group trip update. Pick a bus, check where the car gets left behind, and see which visits and deadlines still work.
 
+[Live website](https://waysplit-one.vercel.app/) · [Interactive demo](https://waysplit-one.vercel.app/?demo=1) · [Demo video](demo/Waysplit.mp4)
+
 [Phone and desktop screenshots](docs/screenshots/) · [Design study and review](docs/design.md)
 
 ## Run locally
 
 Install dependencies with `npm ci`. For a recording, run `npm run build` and `npm start`. Open [the saved demo](http://localhost:3000/?demo=1) with the local server running. For development use `npm run dev`.
 
-Live composition uses server-side `LLM_MODEL` and either `LLM_API_KEY` or `THESYS_API_KEY`. The default endpoint is the Thesys gateway. Set `LLM_BASE_URL` to use another compatible endpoint. Autofix uses `THESYS_API_KEY`. Traffic uses `TOMTOM_KEY` when configured. `DATA_MODE` accepts `auto`, `recorded` and `stock`. Keep credentials out of the client.
+Live composition uses server-side `LLM_MODEL` and either `LLM_API_KEY` or `THESYS_API_KEY`. The default endpoint is the Thesys gateway. Set `LLM_BASE_URL` to use another compatible endpoint. Autofix uses `THESYS_API_KEY`. Traffic uses `TOMTOM_API_KEY` (or `TOMTOM_KEY`) when configured. `DATA_MODE` accepts `auto`, `recorded` and `stock`. Production uses `auto`. Keep credentials out of the client.
+
+To try **Refresh live**, open the live website and create a short trip departing today around the current time in India. The interactive demo uses a saved trip and skips live traffic.
 
 ## How OpenUI does the real work
 
