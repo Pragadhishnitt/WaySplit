@@ -15,3 +15,15 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
 
 <!-- END:nextjs-agent-upgrade -->
+
+## WaySplit checks
+
+Keep trip calculations in `src/calc.ts`. Preserve the order of OpenUI props and function arguments.
+After a library change, run `npm run generate` and check both example programs.
+
+```sh
+npx tsx scripts/check-golden.tsx
+TOUR=1 npx tsx scripts/check-golden.tsx
+```
+
+Confirm both results have a root and no parse errors or unresolved references.

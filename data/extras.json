@@ -1,18 +1,10 @@
 {
-  "_note": "Hand-checked values only. An unchecked fare stays null. 'assumption' entries are labelled estimates, not data.",
+  "_note": "Fallback assumptions for trip estimates. Checked fares and tolls live in sourced.json.",
   "car": { "assumption": true, "kmPerLitre": 15, "fuelPerLitre": 101, "seats": 5,
     "basis": "Assumed petrol car at 15 km/l and Rs 101/l. Fuel only; tolls are added only where checked." },
-  "tolls": { "vellore>chennai": null, "chennai>mamallapuram": null, "mamallapuram>puducherry": null, "chennai>puducherry": null },
   "cab": { "assumption": true, "perKm": 14, "seats": 4, "basis": "Estimated outstation sedan rate per km. Availability unknown." },
-  "fares": {
-    "vellore>chennai": { "bus": null, "train": null },
-    "chennai>mamallapuram": { "bus": null, "train": null },
-    "chennai>puducherry": { "bus": null, "train": null }
-  },
   "sights": {
     "mamallapuram": { "name": "Shore Temple", "needMin": 120, "closeMin": 1080,
       "source": "ASI monument hours, sunrise to sunset (06:00 to 18:00). Re-check before the trip." }
-  },
-  "ecrBuses": { "mamallapuram>puducherry": null,
-    "_note": "Not added: no citable timetable for Mamallapuram to Puducherry ECR buses yet. Add one only with a source." }
+  }
 }
